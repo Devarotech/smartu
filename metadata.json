@@ -1,0 +1,6 @@
+{
+  "name": "SmartYou — WAEC & JAMB Adaptive Tutor",
+  "description": "Mobile-first adaptive study tutor for Nigerian secondary-school students preparing for WASSCE and JAMB UTME with skill-level mastery, five-part explanations, spaced-repetition flashcards, and offline sync.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
