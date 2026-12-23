@@ -5,8 +5,20 @@ import { adminAuth } from '../lib/firebase-admin.ts';
 import { db } from '../db/index.ts';
 import { studentProfiles, users } from '../db/schema.ts';
 
-const SESSION_SECRET =
-  process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+function resolveSessionSecret(): string {
+  const configured = process.env.SESSION_SECRET?.trim();
+  if (configured) return configured;
+  const dbSecret = process.env.DATABASE_URL?.trim();
+  if (dbSecret) {
+    return crypto
+      .createHmac('sha256', dbSecret)
+      .update('smartyou-session-signing-key-v1')
+      .digest('hex');
+  }
+  return crypto.randomBytes(32).toString('hex');
+}
+
+const SESSION_SECRET = resolveSessionSecret();
 
 const SESSION_COOKIE_NAME = 'smartyou_session';
 const INITIAL_ADMIN_EMAILS = new Set(['omokunmi2017@gmail.com']);

@@ -1,15 +1,18 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Check,
+  Copy,
   KeyRound,
   Lock,
   Moon,
   Save,
+  ShieldCheck,
   SlidersHorizontal,
   Sun,
   User,
 } from 'lucide-react';
 import { apiFetch } from '../lib/api';
+import { APP_RELEASE } from '../lib/release';
 import { useUiPreferences, type ReadingScale } from '../lib/uiPreferences';
 
 const ALL_SUBJECTS = [
@@ -73,6 +76,66 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, profile, onUpd
   const [confirmPassword, setConfirmPassword] = useState('');
   const [savingPassword, setSavingPassword] = useState(false);
   const [passwordError, setPasswordError] = useState<string | null>(null);
+
+  // Personal Recovery Code (single-use offline password recovery)
+  const [recoveryConfigured, setRecoveryConfigured] = useState(false);
+  const [generatedRecoveryCode, setGeneratedRecoveryCode] = useState<string | null>(null);
+  const [generatingRecovery, setGeneratingRecovery] = useState(false);
+  const [copiedRecovery, setCopiedRecovery] = useState(false);
+
+  const [serverVersion, setServerVersion] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    apiFetch<{ configured: boolean }>('/api/auth/recovery-code/status')
+      .then((res) => {
+        if (active) setRecoveryConfigured(Boolean(res.configured));
+      })
+      .catch(() => {
+        // non-blocking
+      });
+    fetch('/api/health')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (active && typeof data?.release?.version === 'string') {
+          setServerVersion(data.release.version);
+        }
+      })
+      .catch(() => {
+        // non-blocking
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleGenerateRecoveryCode = async () => {
+    setGeneratingRecovery(true);
+    try {
+      const res = await apiFetch<{ recoveryCode: string }>('/api/auth/recovery-code/generate', {
+        method: 'POST',
+      });
+      setGeneratedRecoveryCode(res.recoveryCode);
+      setRecoveryConfigured(true);
+      setCopiedRecovery(false);
+      pushToast('Personal recovery code generated. Save it somewhere safe.', 'success');
+    } catch (err: any) {
+      pushToast(err?.message || 'Could not generate recovery code.', 'error');
+    } finally {
+      setGeneratingRecovery(false);
+    }
+  };
+
+  const handleCopyRecoveryCode = async () => {
+    if (!generatedRecoveryCode) return;
+    try {
+      await navigator.clipboard.writeText(generatedRecoveryCode);
+      setCopiedRecovery(true);
+      pushToast('Recovery code copied to clipboard.', 'success');
+    } catch {
+      pushToast('Copy failed — write down the code shown on screen.', 'warning');
+    }
+  };
 
   const toggleExam = (exam: string) => {
     setExams((prev) => {
@@ -577,6 +640,85 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, profile, onUpd
           {savingPassword ? 'Updating password...' : 'Update password'}
         </button>
       </form>
+
+      {/* Account Recovery: Personal Single-Use Recovery Code */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-6 space-y-4 dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="h-4 w-4 text-[#0B6E4F] dark:text-emerald-400" />
+              <h2 className="text-base font-bold text-slate-950 dark:text-white">
+                Password Recovery Code
+              </h2>
+            </div>
+            <p className="text-xs text-slate-600 dark:text-slate-400 max-w-xl">
+              Generate a one-time personal recovery code and keep it in your study notebook so you can reset a forgotten password even without email access.
+            </p>
+          </div>
+          <span
+            className={`text-xs font-semibold ${
+              recoveryConfigured
+                ? 'text-[#0B6E4F] dark:text-emerald-400'
+                : 'text-amber-700 dark:text-amber-400'
+            }`}
+          >
+            {recoveryConfigured ? 'Active recovery code saved' : 'Not set up yet'}
+          </span>
+        </div>
+
+        {generatedRecoveryCode && (
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 space-y-2 dark:border-emerald-800/70 dark:bg-emerald-950/35">
+            <p className="text-xs font-semibold text-[#0B6E4F] dark:text-emerald-300">
+              Write this code down now — for your safety it will not be shown again:
+            </p>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <code className="font-mono text-lg font-bold tracking-wider text-slate-950 dark:text-white">
+                {generatedRecoveryCode}
+              </code>
+              <button
+                type="button"
+                onClick={handleCopyRecoveryCode}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-3 text-xs font-semibold text-emerald-900 hover:bg-emerald-50 dark:border-emerald-700 dark:bg-slate-900 dark:text-emerald-200 dark:hover:bg-slate-800"
+              >
+                {copiedRecovery ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                {copiedRecovery ? 'Copied' : 'Copy code'}
+              </button>
+            </div>
+          </div>
+        )}
+
+        <button
+          type="button"
+          disabled={generatingRecovery}
+          onClick={handleGenerateRecoveryCode}
+          className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
+        >
+          <KeyRound className="h-4 w-4 text-[#0B6E4F] dark:text-emerald-400" />
+          {generatingRecovery
+            ? 'Generating…'
+            : recoveryConfigured
+            ? 'Generate new recovery code'
+            : 'Generate recovery code'}
+        </button>
+      </section>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-slate-500 dark:text-slate-400">
+        <span className="inline-flex flex-wrap items-center gap-2">
+          <span>
+            SmartYou v{APP_RELEASE.version} · Build {APP_RELEASE.buildDate}
+          </span>
+          {serverVersion && serverVersion !== APP_RELEASE.version && (
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="rounded-md bg-amber-100 px-2 py-0.5 font-semibold text-amber-900 hover:bg-amber-200 dark:bg-amber-900/50 dark:text-amber-200"
+            >
+              Server v{serverVersion} ready — Refresh
+            </button>
+          )}
+        </span>
+        <span>WAEC WASSCE &amp; JAMB UTME Adaptive Study Engine</span>
+      </div>
     </div>
   );
 };

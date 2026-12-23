@@ -109,14 +109,14 @@ export const DiagnosticFlow: React.FC<DiagnosticFlowProps> = ({
   // EXACT WELCOME SCREEN (Section 3: "Then show this and nothing else")
   if (stage === 'welcome') {
     return (
-      <main className="min-h-screen flex items-center justify-center bg-[#F7F8F6] px-4 py-12">
-        <div className="w-full max-w-xl rounded-2xl border border-slate-200 bg-white p-8 sm:p-10 text-center">
-          <p className="text-lg sm:text-xl font-medium leading-relaxed text-slate-900">
+      <main className="min-h-screen flex items-center justify-center bg-[#F7F8F6] dark:bg-[#090D16] px-4 py-12">
+        <div className="w-full max-w-xl rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 sm:p-10 text-center">
+          <p className="text-lg sm:text-xl font-medium leading-relaxed text-slate-900 dark:text-slate-100">
             Welcome, {firstName}! Before we begin, let’s try a few questions together. Your answers
             will help me see what you already know and choose what we practise first.
           </p>
           {error && (
-            <p className="mt-4 text-sm font-medium text-red-700" role="alert">
+            <p className="mt-4 text-sm font-medium text-red-700 dark:text-rose-400" role="alert">
               {error}
             </p>
           )}
@@ -138,18 +138,18 @@ export const DiagnosticFlow: React.FC<DiagnosticFlowProps> = ({
   // RUNNING DIAGNOSTIC (Explanations strictly held until the end)
   if (stage === 'running') {
     return (
-      <div className="min-h-screen bg-[#F7F8F6] px-4 py-6 sm:px-6">
+      <div className="min-h-screen bg-[#F7F8F6] dark:bg-[#090D16] px-4 py-6 sm:px-6">
         <div className="mx-auto max-w-2xl">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-4">
             <div>
-              <h1 className="text-base font-bold text-slate-900">First check</h1>
-              <p className="text-xs text-slate-600 tabular-nums">
+              <h1 className="text-base font-bold text-slate-900 dark:text-slate-100">First check</h1>
+              <p className="text-xs text-slate-600 dark:text-slate-400 tabular-nums">
                 Question {answeredCount + 1} of {totalQuestions} · Explanations held until the end
               </p>
             </div>
             <div className="flex items-center gap-3">
               {answeredCount === 0 && (
-                <label className="flex items-center gap-2 text-xs text-slate-600">
+                <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
                   <span>Length:</span>
                   <select
                     aria-label="Diagnostic length"
@@ -159,7 +159,7 @@ export const DiagnosticFlow: React.FC<DiagnosticFlowProps> = ({
                       setQuestionCount(val);
                       setTotalQuestions(val);
                     }}
-                    className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-semibold tabular-nums"
+                    className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-xs font-semibold text-slate-900 dark:text-slate-100 tabular-nums"
                   >
                     {[8, 10, 12, 14].map((n) => (
                       <option key={n} value={n}>
@@ -173,7 +173,7 @@ export const DiagnosticFlow: React.FC<DiagnosticFlowProps> = ({
                 type="button"
                 disabled={loading}
                 onClick={handlePause}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
               >
                 <Pause className="h-3.5 w-3.5" />
                 Pause &amp; resume later
@@ -182,23 +182,23 @@ export const DiagnosticFlow: React.FC<DiagnosticFlowProps> = ({
           </div>
 
           {/* Clean progress bar */}
-          <div className="mt-4 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+          <div className="mt-4 h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
             <div
-              className="h-full bg-[#0B6E4F] transition-all duration-200"
+              className="h-full bg-[#0B6E4F] dark:bg-emerald-500 transition-all duration-200"
               style={{ width: `${Math.round((answeredCount / Math.max(1, totalQuestions)) * 100)}%` }}
             />
           </div>
 
           {error && (
-            <div role="alert" className="mt-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-900">
+            <div role="alert" className="mt-4 rounded-xl border border-red-200 dark:border-rose-800 bg-red-50 dark:bg-rose-950/50 p-3 text-sm text-red-900 dark:text-rose-200">
               {error}
             </div>
           )}
 
           {question ? (
-            <article className="mt-6 rounded-2xl border border-slate-200 bg-white p-6 sm:p-7">
-              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                <span className="font-semibold text-slate-800">{question.subject}</span>
+            <article className="mt-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 sm:p-7">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                <span className="font-semibold text-slate-800 dark:text-slate-200">{question.subject}</span>
                 <span aria-hidden="true">·</span>
                 <span>{question.topic}</span>
                 <span aria-hidden="true">·</span>
@@ -211,7 +211,7 @@ export const DiagnosticFlow: React.FC<DiagnosticFlowProps> = ({
                 </span>
               </div>
 
-              <h2 className="mt-4 text-lg font-semibold leading-snug text-slate-900">
+              <h2 className="mt-4 text-lg font-semibold leading-snug text-slate-900 dark:text-slate-100">
                 {question.stem}
               </h2>
 
@@ -228,13 +228,13 @@ export const DiagnosticFlow: React.FC<DiagnosticFlowProps> = ({
                         onClick={() => setSelectedOption(key)}
                         className={`flex min-h-[52px] w-full items-center gap-3.5 rounded-xl border px-4 py-3 text-left text-sm transition-colors ${
                           active
-                            ? 'border-[#0B6E4F] bg-emerald-50 text-slate-900 font-semibold'
-                            : 'border-slate-200 bg-white text-slate-800 hover:bg-slate-50'
+                            ? 'border-[#0B6E4F] dark:border-emerald-500 bg-emerald-50 dark:bg-emerald-950/50 text-slate-900 dark:text-emerald-100 font-semibold'
+                            : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
                         }`}
                       >
                         <span
                           className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md font-mono text-xs font-bold ${
-                            active ? 'bg-[#0B6E4F] text-white' : 'bg-slate-100 text-slate-700'
+                            active ? 'bg-[#0B6E4F] text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
                           }`}
                         >
                           {key}
@@ -247,7 +247,7 @@ export const DiagnosticFlow: React.FC<DiagnosticFlowProps> = ({
 
               {/* Optional "I guessed" checkbox shown after selecting an option */}
               {selectedOption && (
-                <label className="mt-4 flex min-h-[44px] cursor-pointer items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm text-slate-700">
+                <label className="mt-4 flex min-h-[44px] cursor-pointer items-center gap-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 py-2 text-sm text-slate-700 dark:text-slate-300">
                   <input
                     type="checkbox"
                     checked={isGuess}
@@ -263,9 +263,9 @@ export const DiagnosticFlow: React.FC<DiagnosticFlowProps> = ({
                   type="button"
                   disabled={loading}
                   onClick={() => submitAnswer(true)}
-                  className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                  className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-4 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
                 >
-                  <HelpCircle className="h-4 w-4 text-slate-500" />
+                  <HelpCircle className="h-4 w-4 text-slate-500 dark:text-slate-400" />
                   I’m not sure yet
                 </button>
 
@@ -281,7 +281,7 @@ export const DiagnosticFlow: React.FC<DiagnosticFlowProps> = ({
               </div>
             </article>
           ) : (
-            <div className="mt-8 rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-600">
+            <div className="mt-8 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center text-sm text-slate-600 dark:text-slate-400">
               Loading your next check question...
             </div>
           )}
@@ -292,57 +292,57 @@ export const DiagnosticFlow: React.FC<DiagnosticFlowProps> = ({
 
   // DIAGNOSTIC RESULTS (No score estimate! 1 strength, 1 skill to work on, 1 lesson, readiness table)
   const readinessLabel: Record<string, { text: string; cls: string }> = {
-    strong: { text: 'Strong', cls: 'text-emerald-800 font-semibold' },
-    developing: { text: 'Developing', cls: 'text-slate-700 font-semibold' },
-    priority: { text: 'Priority', cls: 'text-amber-800 font-semibold' },
-    still_to_check: { text: 'Still to check', cls: 'text-slate-500' },
-    mastered: { text: 'Mastered', cls: 'text-emerald-900 font-semibold' },
+    strong: { text: 'Strong', cls: 'text-emerald-800 dark:text-emerald-400 font-semibold' },
+    developing: { text: 'Developing', cls: 'text-slate-700 dark:text-slate-300 font-semibold' },
+    priority: { text: 'Priority', cls: 'text-amber-800 dark:text-amber-400 font-semibold' },
+    still_to_check: { text: 'Still to check', cls: 'text-slate-500 dark:text-slate-400' },
+    mastered: { text: 'Mastered', cls: 'text-emerald-900 dark:text-emerald-300 font-semibold' },
   };
 
   return (
-    <div className="min-h-screen bg-[#F7F8F6] px-4 py-8 sm:px-6">
+    <div className="min-h-screen bg-[#F7F8F6] dark:bg-[#090D16] px-4 py-8 sm:px-6">
       <div className="mx-auto max-w-4xl space-y-6">
-        <div className="rounded-2xl border border-slate-200 bg-white p-6 sm:p-8">
-          <p className="text-xs font-semibold text-[#0B6E4F]">First Check Complete</p>
-          <h1 className="mt-1 text-2xl font-bold text-slate-900">
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 sm:p-8">
+          <p className="text-xs font-semibold text-[#0B6E4F] dark:text-emerald-400">First Check Complete</p>
+          <h1 className="mt-1 text-2xl font-bold text-slate-900 dark:text-slate-100">
             Here is where to start, {firstName}.
           </h1>
-          <p className="mt-2 text-sm text-slate-600">
+          <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
             SmartYou does not guess an exam score from a short check. Instead, we map which skills
             look steady, which step needs attention first, and what we still need to check.
           </p>
 
           <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-3">
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-              <span className="text-xs font-semibold text-emerald-800">One strength</span>
-              <h2 className="mt-1 text-sm font-bold text-slate-900">
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4">
+              <span className="text-xs font-semibold text-emerald-800 dark:text-emerald-400">One strength</span>
+              <h2 className="mt-1 text-sm font-bold text-slate-900 dark:text-slate-100">
                 {summary?.strength ? summary.strength.skillName : 'Steady baseline effort'}
               </h2>
-              <p className="mt-1 text-xs text-slate-600">
+              <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
                 {summary?.strength
                   ? `${summary.strength.subject} — ${summary.strength.reason}`
                   : 'We will confirm your strongest skills as you complete your first guided session.'}
               </p>
             </div>
 
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-              <span className="text-xs font-semibold text-amber-800">Specific skill to work on</span>
-              <h2 className="mt-1 text-sm font-bold text-slate-900">
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4">
+              <span className="text-xs font-semibold text-amber-800 dark:text-amber-400">Specific skill to work on</span>
+              <h2 className="mt-1 text-sm font-bold text-slate-900 dark:text-slate-100">
                 {summary?.focusSkill ? summary.focusSkill.skillName : 'Harder exam applications'}
               </h2>
-              <p className="mt-1 text-xs text-slate-600">
+              <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
                 {summary?.focusSkill
                   ? `${summary.focusSkill.subject} — ${summary.focusSkill.reason}`
                   : 'No errors spotted on this check — ready for harder exam-style questions.'}
               </p>
             </div>
 
-            <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4">
-              <span className="text-xs font-semibold text-[#0B6E4F]">Recommended first lesson</span>
-              <h2 className="mt-1 text-sm font-bold text-slate-900">
+            <div className="rounded-xl border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/40 p-4">
+              <span className="text-xs font-semibold text-[#0B6E4F] dark:text-emerald-400">Recommended first lesson</span>
+              <h2 className="mt-1 text-sm font-bold text-slate-900 dark:text-slate-100">
                 {summary?.recommendedLesson?.skillName || 'Start guided practice'}
               </h2>
-              <p className="mt-1 text-xs text-slate-700">
+              <p className="mt-1 text-xs text-slate-700 dark:text-slate-300">
                 {summary?.recommendedLesson
                   ? `${summary.recommendedLesson.subject} · ${summary.recommendedLesson.topic}`
                   : 'Targeted drill built from your check.'}
@@ -362,14 +362,14 @@ export const DiagnosticFlow: React.FC<DiagnosticFlowProps> = ({
             <button
               type="button"
               onClick={() => onFinishToHome(null)}
-              className="inline-flex min-h-[48px] items-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-3 text-sm font-semibold text-slate-800 hover:bg-slate-50"
+              className="inline-flex min-h-[48px] items-center gap-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-5 py-3 text-sm font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
             >
               Go to my home briefing
             </button>
             <button
               type="button"
               onClick={() => setShowEndExplanations((v) => !v)}
-              className="inline-flex min-h-[44px] items-center gap-1.5 px-3 py-2 text-sm font-semibold text-[#0B6E4F] hover:underline"
+              className="inline-flex min-h-[44px] items-center gap-1.5 px-3 py-2 text-sm font-semibold text-[#0B6E4F] dark:text-emerald-400 hover:underline"
             >
               <RotateCcw className="h-4 w-4" />
               {showEndExplanations ? 'Hide held explanations' : `Review ${reviewItems.length} check answers`}
@@ -378,12 +378,12 @@ export const DiagnosticFlow: React.FC<DiagnosticFlowProps> = ({
         </div>
 
         {/* Topic & Skill Readiness table */}
-        <section className="rounded-2xl border border-slate-200 bg-white p-6">
-          <h2 className="text-base font-bold text-slate-900">Topic &amp; skill readiness</h2>
-          <p className="mt-1 text-xs text-slate-600">
+        <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6">
+          <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">Topic &amp; skill readiness</h2>
+          <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
             Skills without enough evidence yet are honestly marked “Still to check”.
           </p>
-          <div className="mt-4 divide-y divide-slate-100">
+          <div className="mt-4 divide-y divide-slate-100 dark:divide-slate-800">
             {(summary?.topicReadiness || []).map((row: any) => {
               const badge = readinessLabel[row.readiness] || readinessLabel.still_to_check;
               return (
@@ -392,8 +392,8 @@ export const DiagnosticFlow: React.FC<DiagnosticFlowProps> = ({
                   className="flex flex-col gap-1 py-3 sm:flex-row sm:items-center sm:justify-between"
                 >
                   <div>
-                    <div className="text-sm font-semibold text-slate-900">{row.skillName}</div>
-                    <div className="text-xs text-slate-500">
+                    <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">{row.skillName}</div>
+                    <div className="text-xs text-slate-500 dark:text-slate-400">
                       {row.subject} · {row.topic}
                     </div>
                   </div>
@@ -406,21 +406,21 @@ export const DiagnosticFlow: React.FC<DiagnosticFlowProps> = ({
 
         {/* Held explanations now safely released */}
         {showEndExplanations && reviewItems.length > 0 && (
-          <section className="rounded-2xl border border-slate-200 bg-white p-6 space-y-4">
-            <h2 className="text-base font-bold text-slate-900">
+          <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
+            <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
               Explanations from your first check
             </h2>
             {reviewItems.map(({ response, question: q }: any, idx: number) => (
-              <div key={q?.id || idx} className="border-t border-slate-100 pt-4 first:border-t-0 first:pt-0">
-                <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
+              <div key={q?.id || idx} className="border-t border-slate-100 dark:border-slate-800 pt-4 first:border-t-0 first:pt-0">
+                <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
                   <span>
                     Q{idx + 1} · {q?.subject} · {q?.topic}
                   </span>
                   <span
                     className={
                       response.outcome === 'correct'
-                        ? 'font-semibold text-emerald-800'
-                        : 'font-semibold text-amber-800'
+                        ? 'font-semibold text-emerald-800 dark:text-emerald-400'
+                        : 'font-semibold text-amber-800 dark:text-amber-400'
                     }
                   >
                     {response.outcome === 'correct'
@@ -430,10 +430,10 @@ export const DiagnosticFlow: React.FC<DiagnosticFlowProps> = ({
                         : `Picked ${response.selectedOption} · Answer ${q?.correctOption}`}
                   </span>
                 </div>
-                <p className="mt-1 text-sm font-semibold text-slate-900">{q?.stem}</p>
-                <p className="mt-1.5 text-sm text-slate-700 whitespace-pre-line">{q?.workedSolution}</p>
-                <p className="mt-1 text-xs text-slate-600">
-                  <strong>Exam cue:</strong> {q?.cue}
+                <p className="mt-1 text-sm font-semibold text-slate-900 dark:text-slate-100">{q?.stem}</p>
+                <p className="mt-1.5 text-sm text-slate-700 dark:text-slate-300 whitespace-pre-line">{q?.workedSolution}</p>
+                <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
+                  <strong className="text-slate-900 dark:text-slate-200">Exam cue:</strong> {q?.cue}
                 </p>
               </div>
             ))}

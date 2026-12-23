@@ -93,6 +93,11 @@ interface AuthUser {
 
 const VALID_HUB_SECTIONS: HubSection[] = [
   'papers',
+  'essays',
+  'labs',
+  'passages',
+  'weekly',
+  'audio_drill',
   'syllabus',
   'duels',
   'wordlab',
@@ -350,6 +355,25 @@ function SmartYouAppShell() {
     }
   }, [activeTab, focusMode, setFocusMode]);
 
+  // Gently prefetch the two most-visited post-login routes while browser is idle
+  useEffect(() => {
+    if (!user?.id) return;
+    const prefetch = () => {
+      import('./components/PracticeWorkspace').catch(() => {});
+      import('./components/StudyHub').catch(() => {});
+    };
+    const w = window as unknown as {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof w.requestIdleCallback === 'function') {
+      const id = w.requestIdleCallback(prefetch, { timeout: 2500 });
+      return () => w.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(prefetch, 1400);
+    return () => window.clearTimeout(timer);
+  }, [user?.id]);
+
   const handleAuthenticated = async (payload: {
     user: AuthUser;
     profile: any;
@@ -566,18 +590,32 @@ function SmartYouAppShell() {
 
   const isStaff = user.role !== 'student';
 
+  const tabMeta: Record<AppTab, { title: string; group: string }> = {
+    home: { title: 'Today’s Briefing', group: 'Workspace' },
+    hub: { title: 'Study Hub', group: 'Workspace' },
+    practice: { title: 'Guided Practice', group: 'Workspace' },
+    flashcards: { title: 'Spaced Flashcards', group: 'Revision' },
+    mistakes: { title: 'Mistake Notebook', group: 'Revision' },
+    progress: { title: 'Readiness & Progress', group: 'Analytics' },
+    mock: { title: 'Timed CBT Mock', group: 'Examination' },
+    settings: { title: 'Account & Targets', group: 'Preferences' },
+    admin: { title: 'Teacher & Author Studio', group: 'Educator' },
+    proof: { title: 'Personalisation & Pilot', group: 'Educator' },
+  };
+  const currentTabMeta = tabMeta[activeTab] || { title: 'Workspace', group: 'SmartYou' };
+
   return (
-    <div className="min-h-screen bg-[#F7F8F6] text-slate-900 transition-colors dark:bg-slate-950 dark:text-slate-100">
+    <div className="min-h-screen bg-[#FAF9F6] text-stone-900 transition-colors dark:bg-[#0A0D10] dark:text-stone-100">
       {/* Focus Mode Slim Floating Bar */}
       {focusMode && (
-        <div className="no-print sticky top-0 z-40 border-b border-slate-200 bg-white/95 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/95">
+        <div className="no-print sticky top-0 z-40 border-b border-stone-200/80 bg-[#FAF9F6]/92 backdrop-blur-xl dark:border-white/[0.08] dark:bg-[#0A0D10]/92">
           <div className="mx-auto flex h-12 max-w-5xl items-center justify-between px-4 sm:px-6">
             <div className="flex items-center gap-2.5">
-              <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#0B6E4F] text-xs font-bold text-white">
+              <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#084C37] font-display text-xs font-semibold text-white">
                 S
               </span>
-              <span className="text-sm font-bold tracking-tight text-slate-900 dark:text-white">
-                SmartYou Focus Mode
+              <span className="font-display text-sm font-semibold tracking-tight text-stone-950 dark:text-stone-50">
+                SmartYou Focus
               </span>
             </div>
             <div className="flex items-center gap-2">
@@ -585,14 +623,14 @@ function SmartYouAppShell() {
                 type="button"
                 aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
                 onClick={toggleTheme}
-                className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                className="flex h-9 w-9 items-center justify-center rounded-lg border border-stone-200 text-stone-700 hover:bg-stone-100 dark:border-white/10 dark:text-stone-200 dark:hover:bg-white/[0.06]"
               >
-                {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+                {theme === 'dark' ? <Sun className="h-4 w-4 text-[#D4AF6A]" /> : <Moon className="h-4 w-4" />}
               </button>
               <button
                 type="button"
                 onClick={() => setFocusMode(false)}
-                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-slate-900 px-3 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-stone-900 px-3 text-xs font-semibold text-white whitespace-nowrap hover:bg-stone-800 dark:bg-stone-100 dark:text-stone-950 dark:hover:bg-white"
               >
                 <Minimize2 className="h-3.5 w-3.5" />
                 Exit focus
@@ -604,16 +642,16 @@ function SmartYouAppShell() {
 
       {/* Compact Mobile Top Bar (48px) — hidden in Focus Mode */}
       {!focusMode && (
-        <header className="no-print md:hidden sticky top-0 z-30 flex h-12 items-center justify-between border-b border-slate-200 bg-white/95 px-4 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/95">
+        <header className="no-print md:hidden sticky top-0 z-30 flex h-12 items-center justify-between border-b border-stone-200/80 bg-[#FAF9F6]/92 px-4 backdrop-blur-xl dark:border-white/[0.08] dark:bg-[#0A0D10]/92">
           <button
             type="button"
             onClick={() => navigateToTab('home')}
             className="flex items-center gap-2 whitespace-nowrap shrink-0"
           >
-            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#0B6E4F] text-xs font-bold text-white">
+            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#084C37] font-display text-xs font-semibold text-white">
               S
             </span>
-            <span className="text-sm font-bold tracking-tight text-slate-950 dark:text-white">
+            <span className="font-display text-base font-semibold tracking-tight text-stone-950 dark:text-stone-50">
               SmartYou
             </span>
           </button>
@@ -623,17 +661,17 @@ function SmartYouAppShell() {
               type="button"
               aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
               onClick={toggleTheme}
-              className="flex h-10 w-10 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+              className="flex h-10 w-10 items-center justify-center rounded-lg text-stone-600 hover:bg-stone-100 dark:text-stone-300 dark:hover:bg-white/[0.06]"
             >
-              {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+              {theme === 'dark' ? <Sun className="h-4 w-4 text-[#D4AF6A]" /> : <Moon className="h-4 w-4" />}
             </button>
-            <span className="font-semibold text-slate-700 truncate max-w-[96px] dark:text-slate-200">
+            <span className="font-semibold text-stone-700 truncate max-w-[96px] dark:text-stone-200">
               {user.firstName}
             </span>
             <button
               type="button"
               onClick={handleSignOut}
-              className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-slate-300 px-2.5 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-200"
+              className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-stone-300 px-2.5 text-xs font-semibold text-stone-700 whitespace-nowrap dark:border-white/15 dark:text-stone-200"
             >
               <LogOut className="h-3.5 w-3.5" />
               Out
@@ -647,22 +685,22 @@ function SmartYouAppShell() {
         {!focusMode && (
           <aside
             aria-label="Workspace navigation"
-            className={`no-print hidden md:flex md:flex-col md:sticky md:top-0 md:h-screen shrink-0 border-r border-slate-200 bg-white transition-all duration-200 dark:border-slate-800 dark:bg-slate-900 ${
-              sidebarCollapsed ? 'w-[76px]' : 'w-60'
+            className={`no-print hidden md:flex md:flex-col md:sticky md:top-0 md:h-screen shrink-0 border-r border-stone-200/80 bg-white transition-all duration-200 dark:border-white/[0.08] dark:bg-[#11161B] ${
+              sidebarCollapsed ? 'w-[76px]' : 'w-[248px]'
             }`}
           >
             {/* Brand + Collapse */}
-            <div className="flex h-16 items-center justify-between border-b border-slate-100 px-4 dark:border-slate-800/80">
+            <div className="flex h-16 items-center justify-between border-b border-stone-200/70 px-4 dark:border-white/[0.07]">
               <button
                 type="button"
                 onClick={() => navigateToTab('home')}
                 className="flex items-center gap-2.5 text-left whitespace-nowrap shrink-0"
               >
-                <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0B6E4F] text-sm font-bold text-white">
+                <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#084C37] font-display text-sm font-semibold text-white">
                   S
                 </span>
                 {!sidebarCollapsed && (
-                  <span className="text-base font-bold tracking-tight text-slate-950 dark:text-white">
+                  <span className="font-display text-lg font-semibold tracking-tight text-stone-950 dark:text-stone-50">
                     SmartYou
                   </span>
                 )}
@@ -671,7 +709,7 @@ function SmartYouAppShell() {
                 type="button"
                 aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
                 onClick={() => setSidebarCollapsed((c) => !c)}
-                className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-stone-500 transition-colors hover:bg-stone-100 hover:text-stone-900 dark:text-stone-400 dark:hover:bg-white/[0.06] dark:hover:text-white"
               >
                 {sidebarCollapsed ? (
                   <ChevronRight className="h-4 w-4" />
@@ -688,10 +726,10 @@ function SmartYouAppShell() {
                 type="button"
                 onClick={() => navigateToTab('mock')}
                 title="Timed CBT Mock"
-                className={`flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-sm font-semibold transition-colors whitespace-nowrap ${
+                className={`flex min-h-[42px] w-full items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-sm font-semibold transition-colors whitespace-nowrap ${
                   activeTab === 'mock'
-                    ? 'bg-slate-900 text-white dark:bg-emerald-500 dark:text-slate-950'
-                    : 'bg-[#0B6E4F] text-white hover:bg-[#09593F]'
+                    ? 'bg-stone-900 text-white dark:bg-emerald-500 dark:text-stone-950'
+                    : 'bg-[#084C37] text-white hover:bg-[#063A2A] dark:bg-emerald-600 dark:hover:bg-emerald-500'
                 }`}
               >
                 <Timer className="h-4 w-4 shrink-0" />
@@ -708,12 +746,12 @@ function SmartYouAppShell() {
                       title={sidebarCollapsed ? item.label : undefined}
                       onClick={() => navigateToTab(item.id)}
                       aria-current={active ? 'page' : undefined}
-                      className={`flex min-h-[42px] w-full items-center gap-3 rounded-xl px-3 py-2 text-sm font-semibold transition-colors whitespace-nowrap ${
+                      className={`flex min-h-[40px] w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors whitespace-nowrap ${
                         sidebarCollapsed ? 'justify-center' : ''
                       } ${
                         active
-                          ? 'bg-emerald-50 text-[#0B6E4F] dark:bg-emerald-950/60 dark:text-emerald-300'
-                          : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800/70 dark:hover:text-white'
+                          ? 'bg-[#084C37]/[0.08] font-semibold text-[#084C37] dark:bg-emerald-400/10 dark:text-emerald-300'
+                          : 'text-stone-600 hover:bg-stone-100/80 hover:text-stone-950 dark:text-stone-300 dark:hover:bg-white/[0.05] dark:hover:text-white'
                       }`}
                     >
                       <span className="shrink-0">{item.icon}</span>
@@ -815,7 +853,7 @@ function SmartYouAppShell() {
             </div>
 
             {/* Sidebar Footer: Theme Switch, PWA Install & Account */}
-            <div className="border-t border-slate-100 p-3 space-y-2 dark:border-slate-800/80">
+            <div className="border-t border-stone-200/70 p-3 space-y-2 dark:border-white/[0.07]">
               {!sidebarCollapsed && (
                 <div className="px-1">
                   <PWAInstallButton compact />
@@ -826,14 +864,14 @@ function SmartYouAppShell() {
                 type="button"
                 onClick={toggleTheme}
                 title={theme === 'dark' ? 'Switch to light mode' : 'Switch to night study mode'}
-                className={`flex min-h-[40px] w-full items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200 dark:hover:bg-slate-800 ${
+                className={`flex min-h-[38px] w-full items-center gap-2.5 rounded-lg border border-stone-200/90 bg-[#FAF9F6] px-3 text-xs font-medium text-stone-700 transition-colors hover:bg-stone-100 dark:border-white/[0.08] dark:bg-[#0A0D10] dark:text-stone-200 dark:hover:bg-white/[0.05] ${
                   sidebarCollapsed ? 'justify-center px-0' : ''
                 }`}
               >
                 {theme === 'dark' ? (
-                  <Sun className="h-4 w-4 shrink-0 text-amber-400" />
+                  <Sun className="h-4 w-4 shrink-0 text-[#D4AF6A]" />
                 ) : (
-                  <Moon className="h-4 w-4 shrink-0 text-slate-600" />
+                  <Moon className="h-4 w-4 shrink-0 text-stone-600" />
                 )}
                 {!sidebarCollapsed && (
                   <span>{theme === 'dark' ? 'Light mode' : 'Night study mode'}</span>
@@ -841,7 +879,7 @@ function SmartYouAppShell() {
               </button>
 
               <div
-                className={`flex items-center gap-2 rounded-xl px-2 py-1.5 ${
+                className={`flex items-center gap-2 rounded-lg px-2 py-1.5 ${
                   sidebarCollapsed ? 'justify-center' : 'justify-between'
                 }`}
               >
@@ -849,21 +887,26 @@ function SmartYouAppShell() {
                   <button
                     type="button"
                     onClick={() => navigateToTab('settings')}
-                    className="min-w-0 text-left hover:opacity-80"
+                    className="flex min-w-0 items-center gap-2.5 text-left hover:opacity-80"
                   >
-                    <p className="truncate text-xs font-bold text-slate-900 dark:text-white">
-                      {user.firstName}
-                    </p>
-                    <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
-                      {user.role === 'student' ? 'Student' : user.role}
-                    </p>
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-stone-200/90 bg-[#FAF9F6] font-display text-xs font-semibold text-[#084C37] dark:border-white/10 dark:bg-[#0A0D10] dark:text-emerald-300">
+                      {(user.firstName || 'S').slice(0, 1).toUpperCase()}
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block truncate text-xs font-semibold text-stone-900 dark:text-stone-100">
+                        {user.firstName}
+                      </span>
+                      <span className="block truncate text-[11px] text-stone-500 dark:text-stone-400">
+                        {user.role === 'student' ? 'Student' : user.role}
+                      </span>
+                    </span>
                   </button>
                 )}
                 <button
                   type="button"
                   onClick={handleSignOut}
                   title="Sign out / Switch account"
-                  className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-slate-600 hover:bg-red-50 hover:text-red-700 dark:text-slate-300 dark:hover:bg-red-950/40 dark:hover:text-red-300"
+                  className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-medium text-stone-500 transition-colors hover:bg-rose-50 hover:text-rose-700 dark:text-stone-400 dark:hover:bg-rose-950/40 dark:hover:text-rose-300"
                 >
                   <LogOut className="h-4 w-4" />
                   {!sidebarCollapsed && <span>Out</span>}
@@ -874,12 +917,58 @@ function SmartYouAppShell() {
         )}
 
         {/* Right Content Column */}
-        <div className="min-w-0 flex-1 flex flex-col pb-20 md:pb-10">
+        <div className="min-w-0 flex-1 flex flex-col pb-20 md:pb-12">
+          {/* Desktop Contextual Workspace Header Bar (Breadcrumb + Quiet Goal Context + 1 Primary Action) */}
+          {!focusMode && (
+            <div className="no-print hidden md:flex sticky top-0 z-20 h-16 items-center justify-between gap-6 border-b border-stone-200/80 bg-[#FAF9F6]/90 px-6 backdrop-blur-xl dark:border-white/[0.08] dark:bg-[#0A0D10]/90">
+              <div className="flex items-center gap-2 text-xs text-stone-500 dark:text-stone-400 min-w-0">
+                <span className="whitespace-nowrap">{currentTabMeta.group}</span>
+                <span aria-hidden="true">/</span>
+                <span className="truncate font-semibold text-stone-900 dark:text-stone-100">
+                  {currentTabMeta.title}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-5 shrink-0">
+                <div className="hidden lg:flex items-center gap-2.5 text-xs text-stone-500 dark:text-stone-400 whitespace-nowrap">
+                  <span>
+                    Target{' '}
+                    <strong className="font-mono font-semibold text-stone-900 tabular-nums dark:text-stone-100">
+                      {profile?.utmeTarget || 300}/400
+                    </strong>
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span>{(profile?.exams || ['UTME']).join(' + ')}</span>
+                  <span aria-hidden="true">·</span>
+                  <span className="tabular-nums">{(profile?.subjects || []).length} subjects</span>
+                </div>
+
+                {activeTab !== 'practice' ? (
+                  <button
+                    type="button"
+                    onClick={() => navigateToPractice(null)}
+                    className="inline-flex min-h-[38px] items-center justify-center rounded-lg bg-[#084C37] px-4 py-1.5 text-xs font-semibold text-white whitespace-nowrap transition-colors hover:bg-[#063A2A] dark:bg-emerald-600 dark:hover:bg-emerald-500"
+                  >
+                    Start Practice
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => navigateToTab('hub', 'papers')}
+                    className="inline-flex min-h-[38px] items-center justify-center rounded-lg border border-stone-300 bg-white px-4 py-1.5 text-xs font-semibold text-stone-800 whitespace-nowrap transition-colors hover:border-[#084C37] hover:text-[#084C37] dark:border-white/15 dark:bg-[#11161B] dark:text-stone-100 dark:hover:border-emerald-400"
+                  >
+                    Exam &amp; Practice Papers
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           <OfflineBanner pendingCount={pendingOfflineCount} onSyncNow={() => syncOfflineNow()} />
 
           <main
-            className={`mx-auto w-full flex-1 px-4 py-5 sm:px-6 sm:py-7 ${
-              focusMode ? 'max-w-4xl' : 'max-w-5xl lg:max-w-6xl'
+            className={`mx-auto w-full flex-1 px-4 py-6 sm:px-6 sm:py-8 ${
+              focusMode ? 'max-w-4xl' : 'max-w-6xl'
             }`}
           >
             <Suspense
@@ -891,10 +980,12 @@ function SmartYouAppShell() {
                 <HomeDashboard
                   key={`home-${user.id}-${homeRefreshKey}`}
                   userId={user.id}
+                  userFirstName={user.firstName}
                   profile={profile}
                   onStartPlan={(skillId) => navigateToPractice(skillId)}
                   onReviewMistakes={() => navigateToTab('mistakes')}
                   onOpenCatalogue={() => navigateToTab('hub', 'papers')}
+                  onOpenHubSection={(sec) => navigateToTab('hub', sec)}
                   onStartMock={() => navigateToTab('mock')}
                   onResumeDiagnostic={() => setDiagnosticMode('running')}
                   onProfileUpdated={(updatedProfile) => {
@@ -950,6 +1041,8 @@ function SmartYouAppShell() {
                   key={`progress-${user.id}-${homeRefreshKey}`}
                   userFirstName={user.firstName}
                   profile={profile}
+                  onPracticeSkill={(skillId) => navigateToPractice(skillId)}
+                  onStartMock={() => navigateToTab('mock')}
                 />
               )}
 
@@ -957,6 +1050,8 @@ function SmartYouAppShell() {
                 <CbtMockRunner
                   key={`mock-${user.id}`}
                   profile={profile}
+                  userFirstName={user.firstName}
+                  userId={user.id}
                   onMockSubmitted={() => setHomeRefreshKey((k) => k + 1)}
                 />
               )}
@@ -997,7 +1092,7 @@ function SmartYouAppShell() {
       {!focusMode && (
         <nav
           aria-label="Mobile navigation"
-          className="no-print md:hidden fixed inset-x-0 bottom-0 z-30 flex h-16 items-center justify-around border-t border-slate-200 bg-white/95 px-2 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/95"
+          className="no-print md:hidden fixed inset-x-0 bottom-0 z-30 flex h-16 items-center justify-around border-t border-stone-200/80 bg-[#FAF9F6]/95 px-2 backdrop-blur-xl dark:border-white/[0.08] dark:bg-[#0A0D10]/95"
         >
           {studyNav.slice(0, 4).map((item) => {
             const active = activeTab === item.id;
@@ -1009,8 +1104,8 @@ function SmartYouAppShell() {
                 aria-current={active ? 'page' : undefined}
                 className={`flex min-h-[44px] min-w-[56px] flex-col items-center justify-center gap-0.5 rounded-lg px-2 text-[11px] font-semibold transition-colors ${
                   active
-                    ? 'text-[#0B6E4F] dark:text-emerald-400'
-                    : 'text-slate-600 dark:text-slate-400'
+                    ? 'text-[#084C37] dark:text-emerald-300'
+                    : 'text-stone-500 dark:text-stone-400'
                 }`}
               >
                 {item.icon}
@@ -1026,8 +1121,8 @@ function SmartYouAppShell() {
             className={`flex min-h-[44px] min-w-[56px] flex-col items-center justify-center gap-0.5 rounded-lg px-2 text-[11px] font-semibold transition-colors ${
               mobileMenuOpen ||
               ['mistakes', 'progress', 'mock', 'settings', 'admin', 'proof'].includes(activeTab)
-                ? 'text-[#0B6E4F] dark:text-emerald-400'
-                : 'text-slate-600 dark:text-slate-400'
+                ? 'text-[#084C37] dark:text-emerald-300'
+                : 'text-stone-500 dark:text-stone-400'
             }`}
           >
             {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}

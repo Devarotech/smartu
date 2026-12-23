@@ -41,6 +41,14 @@ import {
   WORDLAB_ITEMS,
 } from '../data/studyHubData';
 import { parseCookieHeader } from '../middleware/auth';
+import { evaluateCourseEligibility } from './courseEligibility';
+import {
+  computeFirstAttemptAccuracy,
+  computeSubjectMasteryBars,
+  computeSyllabusObjectiveCoverage,
+} from './progressMetrics';
+import { rankQuestionsBySearch } from './questionSearch';
+import { APP_RELEASE } from '../lib/release';
 import type { AttemptRecord, DiagnosticState, FlashcardRecord } from './types';
 
 test('Seed content integrity: >= 1,000 verified unique published items per subject (17,500+ total) across 17 subjects with full option explanations and honest provenance', () => {
@@ -668,8 +676,8 @@ test('Proof 10: Deterministic Physics Kinematics, Ohm Law, and Chemistry Mole ge
   assert.equal(cookies.foo, 'bar');
 });
 
-test('Proof 11: Study Hub covers all 52 syllabus skills across 17 subjects, 4 WordLab modes, 4 audio novels, and aligned JAMB course checker subjects', () => {
-  assert.equal(SEED_SKILLS.length, 52, `Expected 52 official skills, got ${SEED_SKILLS.length}`);
+test('Proof 11: Study Hub covers all 57 syllabus skills across 17 subjects, 6 WordLab & Oral English modes, 9 audio novels, and aligned JAMB course checker subjects', () => {
+  assert.equal(SEED_SKILLS.length, 57, `Expected 57 official skills, got ${SEED_SKILLS.length}`);
   for (const sk of SEED_SKILLS) {
     const note = SYLLABUS_STUDY_NOTES[sk.id];
     assert.ok(note, `Missing 1-page study note for skill ${sk.id}`);
@@ -678,11 +686,18 @@ test('Proof 11: Study Hub covers all 52 syllabus skills across 17 subjects, 4 Wo
   }
 
   const wordModes = new Set(WORDLAB_ITEMS.map((item) => item.mode));
-  for (const mode of ['oral_stress', 'nearest_opposite', 'idioms', 'listen_spell'] as const) {
+  for (const mode of [
+    'oral_stress',
+    'phonetics_rhyme',
+    'emphatic_stress',
+    'nearest_opposite',
+    'idioms',
+    'listen_spell',
+  ] as const) {
     assert.ok(wordModes.has(mode), `Missing WordLab mode ${mode}`);
   }
 
-  assert.ok(LITERATURE_NOVELS.length >= 4);
+  assert.ok(LITERATURE_NOVELS.length >= 9, `Expected >= 9 audio novels, got ${LITERATURE_NOVELS.length}`);
   for (const novel of LITERATURE_NOVELS) {
     assert.ok(novel.audioScript.length > 80, `Novel ${novel.id} missing audio script`);
     assert.ok(novel.checkQuestions.length >= 2, `Novel ${novel.id} needs >= 2 check questions`);
@@ -943,4 +958,395 @@ test('Proof 14: CSV parser, licensed API normalizer, adaptive weekly timetable +
   assert.equal(compGraded.marksEarned, 4);
   assert.equal(compGraded.marksTotal, 4);
 });
+
+test('Proof 15 (Audit Defect E): Zero check-# duplicates, distinct Electrolysis vs Organic Chemistry skills, and 100% question-to-skill subject alignment', () => {
+  const skillById = new Map(SEED_SKILLS.map((sk) => [sk.id, sk]));
+  assert.ok(skillById.has('chem_organic_electrolysis'), 'Electrolysis skill must exist');
+  assert.ok(skillById.has('chem_organic_hydrocarbons'), 'Organic Chemistry Hydrocarbons skill must exist');
+  assert.notEqual(
+    skillById.get('chem_organic_electrolysis')!.topic,
+    skillById.get('chem_organic_hydrocarbons')!.topic
+  );
+
+  for (const q of ALL_SEED_QUESTIONS) {
+    assert.equal(
+      /check\s*#\d+/i.test(q.stem),
+      false,
+      `Found prohibited generated label on ${q.id}: ${q.stem}`
+    );
+    const linkedSkill = skillById.get(q.skillId);
+    assert.ok(linkedSkill, `Question ${q.id} references unknown skillId ${q.skillId}`);
+    assert.equal(
+      linkedSkill!.subject,
+      q.subject,
+      `Cross-subject mismatch on ${q.id}: question subject ${q.subject} != skill subject ${linkedSkill!.subject}`
+    );
+  }
+
+  // Searching "electrolysis" must NEVER return Pentane / alkane questions
+  const elecSearch = ALL_SEED_QUESTIONS.filter(
+    (q) =>
+      q.subject === 'Chemistry' &&
+      (q.topic.toLowerCase().includes('electrolysis') || q.stem.toLowerCase().includes('electrolysis'))
+  );
+  assert.ok(elecSearch.length >= 40, 'Expected substantial Chemistry electrolysis coverage');
+  for (const q of elecSearch) {
+    assert.equal(
+      /pentane|alkane|homologous series/i.test(q.stem),
+      false,
+      `Electrolysis search leaked organic chemistry item ${q.id}: ${q.stem}`
+    );
+  }
+});
+
+test('Proof 16 (Audit Defect B): Cross-subject adaptive recommendation guard never pairs English skill with Chemistry Electrolysis miss', () => {
+  const chemElecQ = ALL_SEED_QUESTIONS.find((q) => q.id === 'q_theory_chem_elec_1')!;
+  assert.ok(chemElecQ);
+  assert.equal(chemElecQ.subject, 'Chemistry');
+  assert.equal(chemElecQ.skillId, 'chem_organic_electrolysis');
+
+  const chemMissAttempt: AttemptRecord = {
+    id: 901,
+    userId: 42,
+    questionId: chemElecQ.id,
+    skillId: chemElecQ.skillId,
+    selectedOption: null,
+    writtenWork: 'Q = I × t = 2 × 965 = 1900 C, mass = 10 g',
+    misconceptionId: 'theory_missing_step',
+    outcome: 'incorrect',
+    marksEarned: 1,
+    marksTotal: 4,
+    teacherReviewFlag: false,
+    selfExplanation: null,
+    hintsUsed: 0,
+    helpType: 'worked_steps',
+    isNewQuestion: true,
+    attemptMode: 'independent',
+    sessionType: 'guided',
+    timeSpentMs: 42000,
+    idempotencyKey: 'audit-b-1',
+    attemptedAt: '2026-12-21T10:00:00.000Z',
+  };
+
+  const briefing = generateReturningBriefing({
+    firstName: 'Tunde',
+    timezone: 'Africa/Lagos',
+    dailyMinutes: 20,
+    nowIso: '2026-12-22T08:00:00.000Z',
+    diagnosticStatus: 'completed',
+    diagnosticState: null,
+    attempts: [chemMissAttempt],
+    skillStates: [
+      {
+        skillId: 'eng_concord_proximity',
+        status: 'priority',
+        priorityReason: 'English concord needs review',
+        errorPatternCounts: {},
+        unaidedCorrectQuestionIds: [],
+        unaidedCorrectDays: [],
+        firstUnaidedCorrectAt: null,
+        masteredAt: null,
+        recommendedHelpType: 'worked_steps',
+        prerequisiteNeeded: false,
+      },
+      {
+        skillId: 'chem_organic_electrolysis',
+        status: 'priority',
+        priorityReason: 'Electrolysis calculation needs review',
+        errorPatternCounts: { theory_missing_step: 1 },
+        unaidedCorrectQuestionIds: [],
+        unaidedCorrectDays: [],
+        firstUnaidedCorrectAt: null,
+        masteredAt: null,
+        recommendedHelpType: 'worked_steps',
+        prerequisiteNeeded: false,
+      },
+    ],
+    skills: SEED_SKILLS,
+    questions: ALL_SEED_QUESTIONS,
+    flashcards: [],
+    subjects: ['Use of English', 'Mathematics', 'Physics', 'Chemistry'],
+  });
+
+  assert.equal(briefing.recommendedPlan.prioritySkillId, 'chem_organic_electrolysis');
+  assert.equal(briefing.recommendedPlan.prioritySubject, 'Chemistry');
+  assert.equal(
+    /neither|either|concord|english/i.test(briefing.whyThisLesson),
+    false,
+    `Cross-subject leak detected in briefing: ${briefing.whyThisLesson}`
+  );
+  assert.match(briefing.whyThisLesson, /1\/4-mark/);
+});
+
+test('Proof 17 (Audit Defect C): 4-mark Chemistry Electrolysis written response scoring 1/4 identifies earned formula vs missing steps and is never skipped', () => {
+  const chemElecQ = ALL_SEED_QUESTIONS.find((q) => q.id === 'q_theory_chem_elec_1')!;
+  assert.ok(chemElecQ && chemElecQ.markingScheme);
+
+  // Student writes formula Q = I * t = 2 * 965 correctly, makes arithmetic/conversion errors on rest
+  const partialReport = gradeTheoryResponse(
+    'Q = I * t = 2 * 965 = 1830 C. Mass of silver = 1830 / 108 = 16.9 g.',
+    chemElecQ.markingScheme
+  );
+  assert.equal(partialReport.marksEarned, 1);
+  assert.equal(partialReport.marksTotal, 4);
+  assert.equal(partialReport.criterionBreakdown.filter((c) => c.matched).length, 1);
+  assert.equal(partialReport.missingSteps.length, 3);
+  assert.match(partialReport.feedbackSummary, /Earned 1 of 4 marks/);
+  assert.equal(/skip/i.test(partialReport.feedbackSummary), false);
+});
+
+test('Proof 18 (Audit Defect G): JAMB admission checker evaluates BOTH compulsory subjects and required elective slots without double-counting', () => {
+  const law = JAMB_COURSES.find((c) => c.id === 'law')!;
+  assert.ok(law);
+  assert.equal(law.electiveSlots, 2);
+
+  // 4-science student: Use of English, Mathematics, Physics, Chemistry
+  // Missing Literature-in-English (1 compulsory) + 2 Arts/Social Science electives = 3 missing requirements!
+  const scienceStudentCheck = evaluateCourseEligibility(law, [
+    'Use of English',
+    'Mathematics',
+    'Physics',
+    'Chemistry',
+  ]);
+  assert.equal(scienceStudentCheck.isEligible, false);
+  assert.deepEqual(scienceStudentCheck.missingCompulsory, ['Literature-in-English']);
+  assert.equal(scienceStudentCheck.matchedElectives.length, 0);
+  assert.equal(scienceStudentCheck.missingElectiveCount, 2);
+  assert.equal(scienceStudentCheck.totalMissingRequirements, 3);
+  assert.match(scienceStudentCheck.statusLabel, /Missing 3 requirements/i);
+  assert.equal(scienceStudentCheck.suggestedSubjectsToAdd.length, 3);
+
+  // Student with Use of English + Literature-in-English + 1 Science + 1 Arts (Government) -> missing 1 elective
+  const partialLawCheck = evaluateCourseEligibility(law, [
+    'Use of English',
+    'Literature-in-English',
+    'Government',
+    'Biology',
+  ]);
+  assert.equal(partialLawCheck.isEligible, false);
+  assert.equal(partialLawCheck.missingCompulsory.length, 0);
+  assert.equal(partialLawCheck.matchedElectives.length, 1);
+  assert.equal(partialLawCheck.missingElectiveCount, 1);
+  assert.equal(partialLawCheck.totalMissingRequirements, 1);
+
+  // Valid Law student: Use of English, Literature-in-English, Government, Christian Religious Studies
+  const validLawCheck = evaluateCourseEligibility(law, [
+    'Use of English',
+    'Literature-in-English',
+    'Government',
+    'Christian Religious Studies',
+  ]);
+  assert.equal(validLawCheck.isEligible, true);
+  assert.equal(validLawCheck.totalMissingRequirements, 0);
+  assert.equal(validLawCheck.matchedElectives.length, 2);
+
+  // Every course in JAMB_COURSES must sum to 4 UTME slots and carry IBASS source metadata
+  for (const course of JAMB_COURSES) {
+    assert.equal(
+      course.requiredUtme.length + course.electiveSlots,
+      4,
+      `Course ${course.course} must define 4 total UTME slots`
+    );
+    assert.ok(course.sourceUrl.startsWith('https://'));
+    assert.ok(course.lastVerified.length >= 8);
+  }
+});
+
+test('Proof 19 (Phase 2 Progress & Syllabus Objective Coverage): First-attempt accuracy excludes retries/skips/unresolved items and measures exact syllabus objective coverage %', () => {
+  const conflictMap = new Map<string, string | null | undefined>([
+    ['q1', 'verified'],
+    ['q2', 'verified'],
+    ['q3', 'unresolved'],
+    ['q4', 'verified'],
+  ]);
+
+  const metrics = computeFirstAttemptAccuracy(
+    [
+      // Fresh correct first attempt -> counts (1/2)
+      { questionId: 'q1', skillId: 'phy_kinematics_distance', outcome: 'correct', isNewQuestion: true, isRetry: false },
+      // Fresh incorrect first attempt -> counts (1/2)
+      { questionId: 'q2', skillId: 'chem_organic_electrolysis', outcome: 'incorrect', isNewQuestion: true, isRetry: false },
+      // Retry of q2 -> MUST NOT inflate first-attempt accuracy
+      { questionId: 'q2', skillId: 'chem_organic_electrolysis', outcome: 'correct', isNewQuestion: false, isRetry: true },
+      // Unresolved/disputed item -> excluded from denominator
+      { questionId: 'q3', skillId: 'math_log_product_law', outcome: 'incorrect', isNewQuestion: true, isRetry: false },
+      // Skipped first attempt -> tracked separately, excluded from denominator
+      { questionId: 'q4', skillId: 'eng_concord_proximity', outcome: 'skipped', isNewQuestion: true, isRetry: false },
+    ],
+    conflictMap
+  );
+
+  assert.equal(metrics.correct, 1);
+  assert.equal(metrics.total, 2);
+  assert.equal(metrics.pct, 50);
+  assert.equal(metrics.skippedCount, 1);
+  assert.equal(metrics.unresolvedExcluded, 1);
+  assert.equal(metrics.retriesTrackedSeparately, 1);
+  assert.match(metrics.label, /1 of 2 resolved first attempts correct \(50%\)/);
+
+  // Syllabus objective coverage measures distinct official syllabusRef objectives rather than raw question count
+  const enrolled = ['Chemistry', 'Physics'];
+  const cov = computeSyllabusObjectiveCoverage(
+    enrolled,
+    SEED_SKILLS,
+    [
+      { skillId: 'chem_organic_electrolysis' },
+      { skillId: 'chem_organic_electrolysis' }, // repeated attempts on same objective must NOT inflate objective count
+      { skillId: 'phy_kinematics_distance' },
+    ],
+    [
+      { skillId: 'chem_organic_electrolysis', status: 'developing' },
+      { skillId: 'phy_kinematics_distance', status: 'mastered' },
+    ]
+  );
+
+  const chemCov = cov.bySubject.find((s) => s.subject === 'Chemistry')!;
+  const phyCov = cov.bySubject.find((s) => s.subject === 'Physics')!;
+  assert.equal(chemCov.practisedObjectives, 1);
+  assert.equal(chemCov.masteredOrStrongObjectives, 0);
+  assert.ok(chemCov.totalObjectives >= 4, 'Chemistry has >= 4 distinct syllabus objectives');
+  assert.equal(phyCov.practisedObjectives, 1);
+  assert.equal(phyCov.masteredOrStrongObjectives, 1);
+
+  const bars = computeSubjectMasteryBars(enrolled, SEED_SKILLS, [
+    { skillId: 'chem_organic_electrolysis', status: 'developing' },
+    { skillId: 'phy_kinematics_distance', status: 'mastered' },
+  ]);
+  assert.equal(bars.find((b) => b.subject === 'Physics')!.mastered, 1);
+  assert.equal(bars.find((b) => b.subject === 'Chemistry')!.developing, 1);
+});
+
+test('Proof 20 (Phase 2 Adaptive Timetable): Schedules Priority #1 AND Priority #2 in order without skipping, ignores unenrolled subjects, and uses honest Practice Edition labels', () => {
+  const timetable = generateWeeklyStudyTimetable({
+    exams: ['UTME', 'WASSCE'],
+    examDates: { utme: '2026-06-15' },
+    subjects: ['Chemistry', 'Physics', 'Mathematics', 'Use of English'],
+    dailyMinutes: 25,
+    skillStates: [
+      // Unenrolled subject priority skill -> must NEVER appear in student's plan
+      {
+        skillId: 'geo_map_reading_scale',
+        status: 'priority',
+        priorityReason: 'Unenrolled Geography skill',
+        errorPatternCounts: {},
+        unaidedCorrectQuestionIds: [],
+        unaidedCorrectDays: [],
+        firstUnaidedCorrectAt: null,
+        masteredAt: null,
+        recommendedHelpType: 'diagram',
+        prerequisiteNeeded: false,
+      },
+      // Priority #1 (Chemistry)
+      {
+        skillId: 'chem_organic_electrolysis',
+        status: 'priority',
+        priorityReason: 'Faraday conversion step missed',
+        errorPatternCounts: { theory_missing_step: 2 },
+        unaidedCorrectQuestionIds: [],
+        unaidedCorrectDays: [],
+        firstUnaidedCorrectAt: null,
+        masteredAt: null,
+        recommendedHelpType: 'worked_steps',
+        prerequisiteNeeded: false,
+      },
+      // Priority #2 (Physics) — previously skipped because i=1 was an annual paper day!
+      {
+        skillId: 'phy_kinematics_distance',
+        status: 'priority',
+        priorityReason: 'Used v*t instead of 1/2 a t^2',
+        errorPatternCounts: { phy_kin_used_vt_constant_speed: 2 },
+        unaidedCorrectQuestionIds: [],
+        unaidedCorrectDays: [],
+        firstUnaidedCorrectAt: null,
+        masteredAt: null,
+        recommendedHelpType: 'everyday_analogy',
+        prerequisiteNeeded: false,
+      },
+    ],
+    skills: SEED_SKILLS,
+    dueFlashcardsCount: 1,
+    nowIso: '2026-04-01T08:00:00.000Z',
+  });
+
+  const skillDays = timetable.weekPlan.filter((d) => d.focusType === 'priority_skill');
+  const scheduledSkillIds = skillDays.map((d) => d.actionSkillId);
+
+  assert.equal(scheduledSkillIds[0], 'chem_organic_electrolysis');
+  assert.equal(scheduledSkillIds[1], 'phy_kinematics_distance');
+  assert.equal(scheduledSkillIds.includes('geo_map_reading_scale'), false);
+
+  // Honest provenance labels: no "Annual Paper" claims
+  for (const day of timetable.weekPlan) {
+    assert.equal(/annual paper/i.test(day.title), false, `Found misleading label: ${day.title}`);
+    assert.equal(/annual paper/i.test(day.focusLabel), false, `Found misleading focusLabel: ${day.focusLabel}`);
+  }
+  assert.match(timetable.readinessNote, /2 priority weak skills/);
+  assert.equal(/2000–2026 annual papers/i.test(timetable.readinessNote), false);
+});
+
+test('Proof 21 (Phase 2 Release & Capabilities): Release metadata is versioned cleanly for dev/prod verification', () => {
+  assert.match(APP_RELEASE.version, /^\d+\.\d+\.\d+$/);
+  assert.ok(APP_RELEASE.capabilities.includes('syllabus-objective-coverage-metrics'));
+  assert.ok(APP_RELEASE.capabilities.includes('immutable-cbt-and-duel-submissions'));
+  assert.ok(APP_RELEASE.capabilities.includes('relevance-ranked-question-search'));
+  assert.ok(APP_RELEASE.capabilities.includes('offline-theory-and-retry-sync-integrity'));
+});
+
+test('Proof 22 (Phase 3 Question Search Relevance): Multi-token search ranks Electrolysis items first and supports multi-word queries like Faraday electrolysis', () => {
+  const skillNameById = new Map(SEED_SKILLS.map((sk) => [sk.id, sk.name]));
+
+  const singleWord = rankQuestionsBySearch(ALL_SEED_QUESTIONS, {
+    query: 'electrolysis',
+    skillNameById,
+  });
+  assert.ok(singleWord.length >= 20, `Expected >= 20 electrolysis matches, got ${singleWord.length}`);
+  // Top 10 results must ALL be Chemistry Electrolysis questions — zero Alkane/Pentane noise
+  for (const top of singleWord.slice(0, 10)) {
+    assert.equal(top.subject, 'Chemistry');
+    assert.equal(top.skillId, 'chem_organic_electrolysis');
+    assert.equal(/pentane|alkane/i.test(top.stem), false, `Alkane leak in electrolysis search: ${top.stem}`);
+  }
+
+  // Multi-word non-contiguous query ("Faraday electrolysis") must match relevant Faraday electrolysis questions
+  const multiWord = rankQuestionsBySearch(ALL_SEED_QUESTIONS, {
+    query: 'Faraday electrolysis',
+    skillNameById,
+  });
+  assert.ok(multiWord.length >= 1, 'Multi-word query "Faraday electrolysis" should return relevant matches');
+  assert.equal(multiWord[0].subject, 'Chemistry');
+  assert.equal(multiWord[0].skillId, 'chem_organic_electrolysis');
+});
+
+test('Proof 23 (Phase 3 Literature Syllabus Currency): Every prescribed literature guide declares verified 2025/2026–2030 cycle and chapter coverage scope', () => {
+  assert.ok(LITERATURE_NOVELS.length >= 9);
+  for (const novel of LITERATURE_NOVELS) {
+    assert.ok(
+      /2025|2026–2030/.test(novel.syllabusCycle),
+      `${novel.title} must specify active 2025/2026 or 2026–2030 syllabusCycle`
+    );
+    assert.ok(novel.coverageNote.length >= 20, `${novel.title} missing honest coverageNote`);
+    assert.match(novel.lastVerified, /^\d{4}-\d{2}$/);
+    assert.ok(novel.chapters.length >= 3, `${novel.title} needs >= 3 structured chapter/act sections`);
+    assert.ok(novel.checkQuestions.length >= 2, `${novel.title} needs self-check questions`);
+  }
+});
+
+test('Proof 24 (Phase 4 Provenance & Release Parity): Unlicensed sets never claim official past-paper provenance and v2.9.0 capabilities are registered', () => {
+  const assembled = assembleAnnualPaperQuestions({
+    publishedQuestions: ALL_SEED_QUESTIONS,
+    subject: 'Chemistry',
+    exam: 'UTME',
+    year: 2025,
+    paperPart: 'paper1_objective',
+  });
+  assert.equal(assembled.paperType, 'exam_style_syllabus_paper');
+  assert.equal(assembled.completenessStatus, 'original_practice');
+  assert.equal(/official past paper/i.test(assembled.provenanceLabel), false);
+  assert.ok(APP_RELEASE.capabilities.includes('separated-licensed-vs-practice-sets'));
+  assert.ok(APP_RELEASE.capabilities.includes('client-server-release-parity-check'));
+});
+
+
+
+
 

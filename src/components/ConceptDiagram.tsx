@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
+import { Maximize2, X } from 'lucide-react';
 
 interface ConceptDiagramProps {
   skillId: string;
@@ -6,11 +7,22 @@ interface ConceptDiagramProps {
 }
 
 export const ConceptDiagram: React.FC<ConceptDiagramProps> = ({ skillId, diagramNote }) => {
+  const [zoomed, setZoomed] = useState(false);
+
+  useEffect(() => {
+    if (!zoomed) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setZoomed(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [zoomed]);
+
   const renderSvg = () => {
     if (skillId === 'phy_kinematics_distance' || skillId === 'phy_accel_definition') {
       return (
-        <figure className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2">
-          <figcaption className="text-xs font-bold text-slate-700">
+        <figure className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 p-4 space-y-2 [&_svg]:rounded-lg [&_svg]:bg-slate-50 [&_svg]:p-2">
+          <figcaption className="text-xs font-bold text-slate-700 dark:text-slate-200">
             Visual diagram: Velocity–Time Graph (Distance = Area of Triangle, not Rectangle)
           </figcaption>
           <svg
@@ -66,8 +78,8 @@ export const ConceptDiagram: React.FC<ConceptDiagramProps> = ({ skillId, diagram
 
     if (skillId === 'phy_circuits_ohm') {
       return (
-        <figure className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2">
-          <figcaption className="text-xs font-bold text-slate-700">
+        <figure className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 p-4 space-y-2 [&_svg]:rounded-lg [&_svg]:bg-slate-50 [&_svg]:p-2">
+          <figcaption className="text-xs font-bold text-slate-700 dark:text-slate-200">
             Visual diagram: Series (R = R₁ + R₂) vs Parallel (1/R = 1/R₁ + 1/R₂)
           </figcaption>
           <svg
@@ -129,8 +141,8 @@ export const ConceptDiagram: React.FC<ConceptDiagramProps> = ({ skillId, diagram
 
     if (skillId === 'math_trig_bearings') {
       return (
-        <figure className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2">
-          <figcaption className="text-xs font-bold text-slate-700">
+        <figure className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 p-4 space-y-2 [&_svg]:rounded-lg [&_svg]:bg-slate-50 [&_svg]:p-2">
+          <figcaption className="text-xs font-bold text-slate-700 dark:text-slate-200">
             Visual diagram: Three-Figure Bearing (Always clockwise from North 000°)
           </figcaption>
           <svg
@@ -174,8 +186,8 @@ export const ConceptDiagram: React.FC<ConceptDiagramProps> = ({ skillId, diagram
 
     if (skillId === 'bio_osmosis_transport') {
       return (
-        <figure className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2">
-          <figcaption className="text-xs font-bold text-slate-700">
+        <figure className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 p-4 space-y-2 [&_svg]:rounded-lg [&_svg]:bg-slate-50 [&_svg]:p-2">
+          <figcaption className="text-xs font-bold text-slate-700 dark:text-slate-200">
             Visual diagram: Osmosis (Water moves from dilute to concentrated across membrane)
           </figcaption>
           <svg
@@ -213,8 +225,8 @@ export const ConceptDiagram: React.FC<ConceptDiagramProps> = ({ skillId, diagram
 
     if (skillId === 'econ_demand_elasticity') {
       return (
-        <figure className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2">
-          <figcaption className="text-xs font-bold text-slate-700">
+        <figure className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 p-4 space-y-2 [&_svg]:rounded-lg [&_svg]:bg-slate-50 [&_svg]:p-2">
+          <figcaption className="text-xs font-bold text-slate-700 dark:text-slate-200">
             Visual diagram: Price Elasticity of Demand (Flat = Elastic, Steep = Inelastic)
           </figcaption>
           <svg
@@ -248,8 +260,8 @@ export const ConceptDiagram: React.FC<ConceptDiagramProps> = ({ skillId, diagram
 
     if (skillId === 'phy_optics_modern') {
       return (
-        <figure className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2">
-          <figcaption className="text-xs font-bold text-slate-700">
+        <figure className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 p-4 space-y-2 [&_svg]:rounded-lg [&_svg]:bg-slate-50 [&_svg]:p-2">
+          <figcaption className="text-xs font-bold text-slate-700 dark:text-slate-200">
             Visual diagram: Radioactive Half-Life Decay Curve (N = N₀ × (½)ⁿ)
           </figcaption>
           <svg
@@ -296,8 +308,8 @@ export const ConceptDiagram: React.FC<ConceptDiagramProps> = ({ skillId, diagram
 
     if (skillId === 'acct_ledger_trial_balance' || skillId === 'acct_depreciation_final_accounts') {
       return (
-        <figure className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2">
-          <figcaption className="text-xs font-bold text-slate-700">
+        <figure className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 p-4 space-y-2 [&_svg]:rounded-lg [&_svg]:bg-slate-50 [&_svg]:p-2">
+          <figcaption className="text-xs font-bold text-slate-700 dark:text-slate-200">
             Visual diagram: Double-Entry T-Account Rule (DEAD on Debit · CLIC on Credit)
           </figcaption>
           <svg
@@ -340,8 +352,8 @@ export const ConceptDiagram: React.FC<ConceptDiagramProps> = ({ skillId, diagram
 
     if (skillId === 'fmath_calculus_diff_int') {
       return (
-        <figure className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2">
-          <figcaption className="text-xs font-bold text-slate-700">
+        <figure className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 p-4 space-y-2 [&_svg]:rounded-lg [&_svg]:bg-slate-50 [&_svg]:p-2">
+          <figcaption className="text-xs font-bold text-slate-700 dark:text-slate-200">
             Visual diagram: Stationary Point (Flat tangent dy/dx = 0 · U-shape d²y/dx² &gt; 0)
           </figcaption>
           <svg
@@ -374,8 +386,8 @@ export const ConceptDiagram: React.FC<ConceptDiagramProps> = ({ skillId, diagram
 
     if (skillId === 'chem_organic_electrolysis') {
       return (
-        <figure className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2">
-          <figcaption className="text-xs font-bold text-slate-700">
+        <figure className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 p-4 space-y-2 [&_svg]:rounded-lg [&_svg]:bg-slate-50 [&_svg]:p-2">
+          <figcaption className="text-xs font-bold text-slate-700 dark:text-slate-200">
             Visual diagram: Electrolytic Cell (Anode = Oxidation · Cathode = Reduction)
           </figcaption>
           <svg
@@ -412,10 +424,54 @@ export const ConceptDiagram: React.FC<ConceptDiagramProps> = ({ skillId, diagram
       );
     }
 
+    if (skillId === 'chem_organic_hydrocarbons') {
+      return (
+        <figure className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 p-4 space-y-2 [&_svg]:rounded-lg [&_svg]:bg-slate-50 [&_svg]:p-2">
+          <figcaption className="text-xs font-bold text-slate-700 dark:text-slate-200">
+            Visual diagram: Homologous Series (Alkanes · Alkenes · Alkynes · Alkanols)
+          </figcaption>
+          <svg
+            viewBox="0 0 380 140"
+            className="w-full max-w-md h-auto"
+            role="img"
+            aria-label="Comparison of alkane, alkene, alkyne, and alkanol general formulas and characteristic functional groups"
+          >
+            <rect x="12" y="16" width="82" height="84" rx="8" fill="#ECFDF5" stroke="#0B6E4F" strokeWidth="1.5" />
+            <text x="53" y="36" textAnchor="middle" fontSize="10" fontWeight="700" fill="#065F46">Alkanes</text>
+            <text x="53" y="56" textAnchor="middle" fontSize="10" fontWeight="700" fill="#0F172A">CₙH₂ₙ₊₂</text>
+            <text x="53" y="74" textAnchor="middle" fontSize="9" fill="#475569">C−C single</text>
+            <text x="53" y="88" textAnchor="middle" fontSize="8.5" fill="#065F46">Saturated</text>
+
+            <rect x="103" y="16" width="82" height="84" rx="8" fill="#FEF3C7" stroke="#B45309" strokeWidth="1.5" />
+            <text x="144" y="36" textAnchor="middle" fontSize="10" fontWeight="700" fill="#92400E">Alkenes</text>
+            <text x="144" y="56" textAnchor="middle" fontSize="10" fontWeight="700" fill="#0F172A">CₙH₂ₙ</text>
+            <text x="144" y="74" textAnchor="middle" fontSize="9" fill="#475569">C=C double</text>
+            <text x="144" y="88" textAnchor="middle" fontSize="8.5" fill="#92400E">Br₂ decolorised</text>
+
+            <rect x="194" y="16" width="82" height="84" rx="8" fill="#EFF6FF" stroke="#1D4ED8" strokeWidth="1.5" />
+            <text x="235" y="36" textAnchor="middle" fontSize="10" fontWeight="700" fill="#1E40AF">Alkynes</text>
+            <text x="235" y="56" textAnchor="middle" fontSize="10" fontWeight="700" fill="#0F172A">CₙH₂ₙ₋₂</text>
+            <text x="235" y="74" textAnchor="middle" fontSize="9" fill="#475569">C≡C triple</text>
+            <text x="235" y="88" textAnchor="middle" fontSize="8.5" fill="#1E40AF">Unsaturated</text>
+
+            <rect x="285" y="16" width="83" height="84" rx="8" fill="#F5F3FF" stroke="#6D28D9" strokeWidth="1.5" />
+            <text x="326" y="36" textAnchor="middle" fontSize="10" fontWeight="700" fill="#5B21B6">Alkanols</text>
+            <text x="326" y="56" textAnchor="middle" fontSize="10" fontWeight="700" fill="#0F172A">CₙH₂ₙ₊₁OH</text>
+            <text x="326" y="74" textAnchor="middle" fontSize="9" fill="#475569">−OH group</text>
+            <text x="326" y="88" textAnchor="middle" fontSize="8.5" fill="#5B21B6">H-bonding</text>
+
+            <text x="190" y="124" textAnchor="middle" fontSize="10" fontWeight="700" fill="#0F172A">
+              Consecutive homologues differ by −CH₂− (+14 g/mol)
+            </text>
+          </svg>
+        </figure>
+      );
+    }
+
     if (skillId === 'math_probability_stats') {
       return (
-        <figure className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2">
-          <figcaption className="text-xs font-bold text-slate-700">
+        <figure className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 p-4 space-y-2 [&_svg]:rounded-lg [&_svg]:bg-slate-50 [&_svg]:p-2">
+          <figcaption className="text-xs font-bold text-slate-700 dark:text-slate-200">
             Visual diagram: Mean (x̄) &amp; Spread (Variance σ² = Σ(x − x̄)² ÷ N)
           </figcaption>
           <svg
@@ -453,8 +509,8 @@ export const ConceptDiagram: React.FC<ConceptDiagramProps> = ({ skillId, diagram
 
     if (skillId === 'geo_map_reading_scale') {
       return (
-        <figure className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2">
-          <figcaption className="text-xs font-bold text-slate-700">
+        <figure className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 p-4 space-y-2 [&_svg]:rounded-lg [&_svg]:bg-slate-50 [&_svg]:p-2">
+          <figcaption className="text-xs font-bold text-slate-700 dark:text-slate-200">
             Visual diagram: Whole-Circle Bearing &amp; Back-Bearing (±180° Reversal)
           </figcaption>
           <svg
@@ -482,8 +538,8 @@ export const ConceptDiagram: React.FC<ConceptDiagramProps> = ({ skillId, diagram
 
     if (skillId === 'comp_number_systems_logic') {
       return (
-        <figure className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2">
-          <figcaption className="text-xs font-bold text-slate-700">
+        <figure className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 p-4 space-y-2 [&_svg]:rounded-lg [&_svg]:bg-slate-50 [&_svg]:p-2">
+          <figcaption className="text-xs font-bold text-slate-700 dark:text-slate-200">
             Visual diagram: Cascaded Logic Gate Flow &amp; Binary Place-Value Weights
           </figcaption>
           <svg
@@ -516,8 +572,8 @@ export const ConceptDiagram: React.FC<ConceptDiagramProps> = ({ skillId, diagram
 
     if (skillId === 'irs_hadith_fiqh_ibadah') {
       return (
-        <figure className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2">
-          <figcaption className="text-xs font-bold text-slate-700">
+        <figure className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 p-4 space-y-2 [&_svg]:rounded-lg [&_svg]:bg-slate-50 [&_svg]:p-2">
+          <figcaption className="text-xs font-bold text-slate-700 dark:text-slate-200">
             Visual diagram: Anatomy of a Hadith (Isnad + Matn) &amp; Zakat Formula
           </figcaption>
           <svg
@@ -549,11 +605,59 @@ export const ConceptDiagram: React.FC<ConceptDiagramProps> = ({ skillId, diagram
 
   return (
     <div className="mt-2.5 space-y-2">
-      {svg}
+      {svg && (
+        <div className="relative group">
+          {svg}
+          <button
+            type="button"
+            onClick={() => setZoomed(true)}
+            aria-label="Zoom diagram"
+            className="mt-2 inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-[#0B6E4F] hover:text-[#0B6E4F] transition-colors"
+          >
+            <Maximize2 className="h-3.5 w-3.5" />
+            Zoom diagram
+          </button>
+        </div>
+      )}
       {diagramNote && (
-        <p className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 font-mono text-xs text-slate-700">
+        <p className="rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 px-3 py-2 font-mono text-xs text-slate-700 dark:text-slate-300">
           Visual cue: {diagramNote}
         </p>
+      )}
+
+      {zoomed && svg && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Zoomed diagram viewer"
+          onClick={() => setZoomed(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-xs"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-3xl rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-5 sm:p-6 shadow-2xl space-y-4"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-sm font-bold text-slate-900 dark:text-white">
+                Expanded Diagram View
+              </span>
+              <button
+                type="button"
+                onClick={() => setZoomed(false)}
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100"
+              >
+                <X className="h-4 w-4" />
+                Close
+              </button>
+            </div>
+            <div className="[&_svg]:max-w-none [&_svg]:w-full">{svg}</div>
+            {diagramNote && (
+              <p className="rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-3.5 py-2.5 font-mono text-xs text-slate-700 dark:text-slate-300">
+                Visual cue: {diagramNote}
+              </p>
+            )}
+          </div>
+        </div>
       )}
     </div>
   );

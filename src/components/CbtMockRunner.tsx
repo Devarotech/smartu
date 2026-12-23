@@ -1,10 +1,30 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Calculator, ChevronDown, ChevronUp, Clock, Flag, Gauge, History, Keyboard, PenLine, Send } from 'lucide-react';
+import {
+  Bookmark,
+  BookmarkCheck,
+  Calculator,
+  ChevronDown,
+  ChevronUp,
+  ClipboardCheck,
+  Clock,
+  Flag,
+  Gauge,
+  History,
+  Keyboard,
+  Lock,
+  PenLine,
+  Send,
+  Share2,
+} from 'lucide-react';
 import { apiFetch } from '../lib/api';
 import { useUiPreferences } from '../lib/uiPreferences';
 import { ReadingAndFocusToolbar } from './UiPrimitives';
 import { MathFormulaText } from './MathFormulaText';
 import { RoughWorkPad } from './RoughWorkPad';
+import { FivePartExplanation } from './FivePartExplanation';
+import { SessionSummaryModal } from './SessionSummaryModal';
+import { ShareScoreCardModal } from './ShareScoreCardModal';
+import { buildSessionSummary } from '../engine/masterReview';
 
 const ALL_COVERED_CBT_SUBJECTS = [
   'Use of English',
@@ -84,11 +104,18 @@ function evaluateBasicArithmetic(expr: string): number {
 
 interface CbtMockRunnerProps {
   profile: any;
+  userFirstName?: string;
+  userId?: number;
   onMockSubmitted: () => void;
 }
 
-export const CbtMockRunner: React.FC<CbtMockRunnerProps> = ({ profile, onMockSubmitted }) => {
-  const { stemSizeClass, optionSizeClass, setFocusMode } = useUiPreferences();
+export const CbtMockRunner: React.FC<CbtMockRunnerProps> = ({
+  profile,
+  userFirstName,
+  userId,
+  onMockSubmitted,
+}) => {
+  const { stemSizeClass, optionSizeClass, setFocusMode, pushToast } = useUiPreferences();
   const [exam, setExam] = useState<'UTME' | 'WASSCE'>('UTME');
   const [mockMode, setMockMode] = useState<'quick' | 'full_utme'>('quick');
   const [selectedSubjects, setSelectedSubjects] = useState<string[]>(() => {
@@ -115,6 +142,10 @@ export const CbtMockRunner: React.FC<CbtMockRunnerProps> = ({ profile, onMockSub
   const [reviewSubjectFilter, setReviewSubjectFilter] = useState<string>('all');
   const [reviewMissedOnly, setReviewMissedOnly] = useState<boolean>(false);
   const [showAllReview, setShowAllReview] = useState<boolean>(false);
+  const [expandedReviewIds, setExpandedReviewIds] = useState<Set<string>>(new Set());
+  const [savedIds, setSavedIds] = useState<Set<string>>(new Set());
+  const [showMockSummaryModal, setShowMockSummaryModal] = useState(false);
+  const [showShareCardModal, setShowShareCardModal] = useState(false);
   const [pastMocks, setPastMocks] = useState<any[]>([]);
   const [expandedHistoryId, setExpandedHistoryId] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
@@ -137,7 +168,36 @@ export const CbtMockRunner: React.FC<CbtMockRunnerProps> = ({ profile, onMockSub
 
   useEffect(() => {
     loadPastMocks();
+    apiFetch<{ saved: Array<{ questionId: string }> }>('/api/saved-questions')
+      .then((res) => setSavedIds(new Set((res.saved || []).map((s) => s.questionId))))
+      .catch(() => {
+        // non-blocking
+      });
   }, [loadPastMocks]);
+
+  const handleToggleSaveMockQuestion = async (q: any) => {
+    const already = savedIds.has(q.id);
+    try {
+      if (already) {
+        await apiFetch(`/api/saved-questions/${encodeURIComponent(q.id)}`, { method: 'DELETE' });
+        setSavedIds((prev) => {
+          const next = new Set(prev);
+          next.delete(q.id);
+          return next;
+        });
+        pushToast('Removed from Saved Questions.', 'info');
+      } else {
+        await apiFetch('/api/saved-questions', {
+          method: 'POST',
+          body: JSON.stringify({ questionId: q.id, note: `${q.subject} · ${q.topic} (from ${exam} CBT Mock)` }),
+        });
+        setSavedIds((prev) => new Set(prev).add(q.id));
+        pushToast('Saved to your Revision Queue in Progress!', 'success');
+      }
+    } catch {
+      pushToast('Could not update saved question right now.', 'error');
+    }
+  };
 
   useEffect(() => {
     if (Array.isArray(profile?.subjects) && profile.subjects.length > 0 && !mockSession) {
@@ -293,7 +353,7 @@ export const CbtMockRunner: React.FC<CbtMockRunnerProps> = ({ profile, onMockSub
     }
   }, [mockSession, submittedResult, questions.length, secondsLeft, handleSubmitMock]);
 
-  // Authentic JAMB CBT Keyboard Controls: A/B/C/D, N/Right, P/Left, F (Flag), C (Calc), S (Submit prompt)
+  // Authentic JAMB 8-Key CBT Controls: A/B/C/D (Select), N/P (Next/Prev), R (Redo/Clear), S (Submit) + F (Flag), C (Calc), W (Rough work)
   useEffect(() => {
     if (!mockSession || submittedResult || questions.length === 0) return;
 
@@ -330,6 +390,15 @@ export const CbtMockRunner: React.FC<CbtMockRunnerProps> = ({ profile, onMockSub
       } else if (key === 'P' || e.key === 'ArrowLeft') {
         e.preventDefault();
         setCurrentIdx((i) => Math.max(0, i - 1));
+      } else if (key === 'R' && activeQ) {
+        // Official JAMB CBT 'R' key: Redo / Clear selected option on current question
+        e.preventDefault();
+        setAnswers((prev) => {
+          if (!prev[activeQ.id]) return prev;
+          const next = { ...prev };
+          delete next[activeQ.id];
+          return next;
+        });
       } else if (key === 'F' && activeQ) {
         e.preventDefault();
         setFlagged((prev) => {
@@ -341,7 +410,7 @@ export const CbtMockRunner: React.FC<CbtMockRunnerProps> = ({ profile, onMockSub
       } else if (key === 'C') {
         e.preventDefault();
         setShowCalc((v) => !v);
-      } else if (key === 'R') {
+      } else if (key === 'W') {
         e.preventDefault();
         setShowScratchpad((v) => !v);
       } else if (key === 'S') {
@@ -511,10 +580,14 @@ export const CbtMockRunner: React.FC<CbtMockRunnerProps> = ({ profile, onMockSub
             </div>
           </div>
 
-          <p className="text-xs text-slate-600 dark:text-slate-400">
-            Completing a 4-subject UTME mock unlocks your trustworthy UTME score range, target gap,
-            and topic-by-topic Pacing Audit.
-          </p>
+          <div className="flex items-start gap-2 rounded-xl border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/60 dark:bg-emerald-950/30 p-3.5 text-xs text-slate-700 dark:text-slate-300">
+            <Lock className="mt-0.5 h-4 w-4 shrink-0 text-[#0B6E4F] dark:text-emerald-400" />
+            <span>
+              <strong>Exam Mode Integrity:</strong> Answer keys, hints, and 9-part explanations stay
+              strictly locked until you submit. Completing a 4-subject UTME mock unlocks your
+              official timed UTME score range, Pacing Audit, and full post-exam 9-part review.
+            </span>
+          </div>
 
           {error && (
             <div role="alert" className="rounded-xl border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/40 p-3 text-sm text-red-900 dark:text-red-200">
@@ -538,18 +611,18 @@ export const CbtMockRunner: React.FC<CbtMockRunnerProps> = ({ profile, onMockSub
 
         {/* Past Completed CBT Mocks & Pacing History */}
         {pastMocks.length > 0 && (
-          <section className="rounded-2xl border border-slate-200 bg-white p-6 space-y-4">
+          <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <History className="h-4 w-4 text-[#0B6E4F]" />
-                <h2 className="text-base font-bold text-slate-900">Recent Completed Mocks</h2>
+                <History className="h-4 w-4 text-[#0B6E4F] dark:text-emerald-400" />
+                <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">Recent Completed Mocks</h2>
               </div>
-              <span className="text-xs text-slate-500 tabular-nums">
+              <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
                 {pastMocks.length} recorded {pastMocks.length === 1 ? 'session' : 'sessions'}
               </span>
             </div>
 
-            <div className="divide-y divide-slate-100">
+            <div className="divide-y divide-slate-100 dark:divide-slate-800">
               {pastMocks.map((m) => {
                 const isExpanded = expandedHistoryId === m.id;
                 const submittedDate = m.submittedAt
@@ -564,22 +637,22 @@ export const CbtMockRunner: React.FC<CbtMockRunnerProps> = ({ profile, onMockSub
                   <div key={m.id} className="py-3.5 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="space-y-0.5">
-                        <div className="flex flex-wrap items-center gap-2 text-sm font-bold text-slate-900">
+                        <div className="flex flex-wrap items-center gap-2 text-sm font-bold text-slate-900 dark:text-slate-100">
                           <span>{m.exam} CBT Mock</span>
-                          <span className="text-xs font-normal text-slate-500">· {submittedDate}</span>
+                          <span className="text-xs font-normal text-slate-500 dark:text-slate-400">· {submittedDate}</span>
                         </div>
-                        <p className="text-xs text-slate-600">
+                        <p className="text-xs text-slate-600 dark:text-slate-400">
                           {(m.subjects || []).join(' · ')}
                         </p>
                       </div>
 
                       <div className="flex flex-wrap items-center gap-4">
                         <div className="text-right">
-                          <span className="block font-mono text-sm font-bold text-slate-900 tabular-nums">
+                          <span className="block font-mono text-sm font-bold text-slate-900 dark:text-slate-100 tabular-nums">
                             {m.totalCorrect}/{m.questionCount} ({pct}%)
                           </span>
                           {m.estimatedRangeLow && m.estimatedRangeHigh && (
-                            <span className="block font-mono text-xs text-[#0B6E4F] tabular-nums">
+                            <span className="block font-mono text-xs text-[#0B6E4F] dark:text-emerald-400 tabular-nums">
                               UTME Est: {m.estimatedRangeLow}–{m.estimatedRangeHigh}/400
                             </span>
                           )}
@@ -587,7 +660,7 @@ export const CbtMockRunner: React.FC<CbtMockRunnerProps> = ({ profile, onMockSub
                         <button
                           type="button"
                           onClick={() => setExpandedHistoryId(isExpanded ? null : m.id)}
-                          className="inline-flex min-h-[40px] items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                          className="inline-flex min-h-[40px] items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
                         >
                           <span>{isExpanded ? 'Hide pacing' : 'Pacing audit'}</span>
                           {isExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
@@ -596,17 +669,17 @@ export const CbtMockRunner: React.FC<CbtMockRunnerProps> = ({ profile, onMockSub
                     </div>
 
                     {isExpanded && (
-                      <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3 overflow-x-auto">
+                      <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 p-4 space-y-3 overflow-x-auto">
                         <div className="flex flex-wrap gap-3 text-xs">
                           {Object.entries(m.scoreBreakdown || {}).map(([subj, st]: [string, any]) => (
-                            <span key={subj} className="font-mono text-slate-700 tabular-nums">
+                            <span key={subj} className="font-mono text-slate-700 dark:text-slate-300 tabular-nums">
                               <strong>{subj}:</strong> {st.correct}/{st.total}
                             </span>
                           ))}
                         </div>
                         {Array.isArray(m.pacingAudit) && m.pacingAudit.length > 0 && (
                           <table className="w-full min-w-[480px] text-left text-xs">
-                            <thead className="border-b border-slate-200 text-slate-500">
+                            <thead className="border-b border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400">
                               <tr>
                                 <th className="pb-1.5 pr-3 font-semibold">Topic</th>
                                 <th className="pb-1.5 pr-3 font-semibold">Avg Time/Q</th>
@@ -614,26 +687,26 @@ export const CbtMockRunner: React.FC<CbtMockRunnerProps> = ({ profile, onMockSub
                                 <th className="pb-1.5 font-semibold">Pace Verdict</th>
                               </tr>
                             </thead>
-                            <tbody className="divide-y divide-slate-200/70">
+                            <tbody className="divide-y divide-slate-200/70 dark:divide-slate-700/60">
                               {m.pacingAudit.slice(0, 8).map((row: any) => (
                                 <tr key={`${m.id}-${row.subject}-${row.topic}`}>
                                   <td className="py-1.5 pr-3">
-                                    <span className="font-semibold text-slate-800">{row.topic}</span>
-                                    <span className="ml-1.5 text-slate-500">({row.subject})</span>
+                                    <span className="font-semibold text-slate-800 dark:text-slate-200">{row.topic}</span>
+                                    <span className="ml-1.5 text-slate-500 dark:text-slate-400">({row.subject})</span>
                                   </td>
-                                  <td className="py-1.5 pr-3 font-mono font-semibold tabular-nums text-slate-900">
+                                  <td className="py-1.5 pr-3 font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
                                     {row.avgSeconds}s
                                   </td>
-                                  <td className="py-1.5 pr-3 font-mono tabular-nums text-slate-700">
+                                  <td className="py-1.5 pr-3 font-mono tabular-nums text-slate-700 dark:text-slate-300">
                                     {row.accuracyPct}%
                                   </td>
                                   <td className="py-1.5 font-semibold">
                                     {row.pacingStatus === 'slow_drain' ? (
-                                      <span className="text-red-700">Slow drain (&gt;50s)</span>
+                                      <span className="text-red-700 dark:text-red-400">Slow drain (&gt;50s)</span>
                                     ) : row.pacingStatus === 'fast' ? (
-                                      <span className="text-[#0B6E4F]">Fast (≤35s)</span>
+                                      <span className="text-[#0B6E4F] dark:text-emerald-400">Fast (≤35s)</span>
                                     ) : (
-                                      <span className="text-slate-700">On pace</span>
+                                      <span className="text-slate-700 dark:text-slate-300">On pace</span>
                                     )}
                                   </td>
                                 </tr>
@@ -653,7 +726,7 @@ export const CbtMockRunner: React.FC<CbtMockRunnerProps> = ({ profile, onMockSub
     );
   }
 
-  // Post-submission results & released explanations
+  // Post-submission results & released full 9-part explanations
   if (submittedResult) {
     const breakdown = submittedResult.mock?.scoreBreakdown || {};
     const est = submittedResult.utmeEstimate;
@@ -666,6 +739,29 @@ export const CbtMockRunner: React.FC<CbtMockRunnerProps> = ({ profile, onMockSub
       0
     );
 
+    const mockSummary = buildSessionSummary({
+      sessionTitle: `${exam} Timed CBT Mock`,
+      exam,
+      items: questions.map((q) => {
+        const picked = answers[q.id];
+        const outcome: 'correct' | 'incorrect' | 'skipped' = !picked
+          ? 'skipped'
+          : picked === q.correctOption
+            ? 'correct'
+            : 'incorrect';
+        const chosenExp = picked ? q.optionExplanations?.[picked] : null;
+        return {
+          questionId: q.id,
+          subject: q.subject,
+          topic: q.topic,
+          outcome,
+          unresolved: q.conflictStatus === 'unresolved',
+          isRetry: false,
+          misconceptionLabel: outcome === 'incorrect' ? chosenExp?.whereBroke || q.topic : null,
+        };
+      }),
+    });
+
     const filteredReviewQuestions = questions.filter((q) => {
       if (reviewSubjectFilter !== 'all' && q.subject !== reviewSubjectFilter) return false;
       if (reviewMissedOnly && answers[q.id] === q.correctOption) return false;
@@ -675,57 +771,92 @@ export const CbtMockRunner: React.FC<CbtMockRunnerProps> = ({ profile, onMockSub
       ? filteredReviewQuestions
       : filteredReviewQuestions.slice(0, 30);
 
+    const toggleExpand9Part = (qId: string) => {
+      setExpandedReviewIds((prev) => {
+        const next = new Set(prev);
+        if (next.has(qId)) next.delete(qId);
+        else next.add(qId);
+        return next;
+      });
+    };
+
     return (
       <div className="space-y-6">
         {autoSubmitNotice && (
-          <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-950">
+          <div role="status" className="rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/40 px-4 py-3 text-sm font-semibold text-amber-950 dark:text-amber-100">
             {autoSubmitNotice}
           </div>
         )}
 
-        <section className="rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 space-y-5">
-          <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 pb-4">
+        <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 sm:p-8 space-y-5">
+          <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-4">
             <div>
-              <p className="text-xs font-semibold text-[#0B6E4F]">Mock Submitted · Explanations Released</p>
-              <h1 className="mt-1 text-2xl font-bold text-slate-900 tabular-nums">
+              <p className="text-xs font-semibold text-[#0B6E4F] dark:text-emerald-400">
+                Mock Submitted · Answer Key &amp; 9-Part Explanations Released
+              </p>
+              <h1 className="mt-1 text-2xl font-bold text-slate-900 dark:text-white tabular-nums">
                 {totalCorrect} of {totalItems} correct
               </h1>
+              <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
+                {mockSummary.denominatorExplanation}
+              </p>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setMockSession(null);
-                setSubmittedResult(null);
-                setAutoSubmitNotice(null);
-              }}
-              className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50"
-            >
-              Start another mock
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowShareCardModal(true)}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#0B6E4F] px-4 py-2 text-xs sm:text-sm font-semibold text-white hover:bg-[#09593F]"
+              >
+                <Share2 className="h-4 w-4" />
+                Share WhatsApp Card
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowMockSummaryModal(true)}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-2 text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-700"
+              >
+                <ClipboardCheck className="h-4 w-4" />
+                Session Summary
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMockSession(null);
+                  setSubmittedResult(null);
+                  setAutoSubmitNotice(null);
+                  setExpandedReviewIds(new Set());
+                }}
+                className="min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-2 text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-700"
+              >
+                Start another mock
+              </button>
+            </div>
           </div>
 
           {est && (
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+            <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-slate-600">Estimated UTME score range</span>
-                <span className="font-mono text-lg font-bold text-slate-900 tabular-nums">
+                <span className="text-xs font-semibold text-slate-600 dark:text-slate-400">
+                  Official Timed UTME Score Range
+                </span>
+                <span className="font-mono text-lg font-bold text-slate-900 dark:text-white tabular-nums">
                   {est.label}
                 </span>
               </div>
               {est.hasEnoughEvidence && (
-                <p className="mt-1 text-xs font-semibold text-[#0B6E4F] tabular-nums">
+                <p className="mt-1 text-xs font-semibold text-[#0B6E4F] dark:text-emerald-400 tabular-nums">
                   Target: {est.target}/400 · Gap to target: {est.gapToTarget} marks
                 </p>
               )}
-              <p className="mt-1 text-xs text-slate-600">{est.methodologyNote}</p>
+              <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">{est.methodologyNote}</p>
             </div>
           )}
 
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             {Object.entries(breakdown).map(([subj, stats]: [string, any]) => (
-              <div key={subj} className="rounded-xl border border-slate-200 p-3.5">
-                <span className="text-xs text-slate-500">{subj}</span>
-                <p className="mt-1 font-mono text-base font-bold text-slate-900 tabular-nums">
+              <div key={subj} className="rounded-xl border border-slate-200 dark:border-slate-700 p-3.5">
+                <span className="text-xs text-slate-500 dark:text-slate-400">{subj}</span>
+                <p className="mt-1 font-mono text-base font-bold text-slate-900 dark:text-white tabular-nums">
                   {stats.correct} / {stats.total}
                 </p>
               </div>
@@ -735,19 +866,19 @@ export const CbtMockRunner: React.FC<CbtMockRunnerProps> = ({ profile, onMockSub
 
         {/* Post-Mock Pacing Audit */}
         {Array.isArray(submittedResult.pacingAudit) && submittedResult.pacingAudit.length > 0 && (
-          <section className="rounded-2xl border border-slate-200 bg-white p-6 space-y-4 overflow-x-auto">
+          <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4 overflow-x-auto">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <Gauge className="h-5 w-5 text-[#0B6E4F]" />
-                <h2 className="text-base font-bold text-slate-900">Post-Mock Pacing Audit</h2>
+                <Gauge className="h-5 w-5 text-[#0B6E4F] dark:text-emerald-400" />
+                <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">Post-Mock Pacing Audit</h2>
               </div>
-              <span className="text-xs text-slate-500">
+              <span className="text-xs text-slate-500 dark:text-slate-400">
                 JAMB UTME pace target: <strong>40s / question</strong> (ranked slowest topics first)
               </span>
             </div>
 
             <table className="w-full min-w-[540px] text-left text-xs">
-              <thead className="border-b border-slate-200 text-slate-500">
+              <thead className="border-b border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400">
                 <tr>
                   <th className="pb-2 pr-4 font-semibold">Subject &amp; Topic</th>
                   <th className="pb-2 pr-4 font-semibold">Items</th>
@@ -756,29 +887,29 @@ export const CbtMockRunner: React.FC<CbtMockRunnerProps> = ({ profile, onMockSub
                   <th className="pb-2 font-semibold">Pace Verdict</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {submittedResult.pacingAudit.map((row: any) => (
                   <tr key={`${row.subject}-${row.topic}`}>
                     <td className="py-2.5 pr-4">
-                      <span className="font-semibold text-slate-900">{row.topic}</span>
-                      <span className="block text-slate-500">{row.subject}</span>
+                      <span className="font-semibold text-slate-900 dark:text-slate-100">{row.topic}</span>
+                      <span className="block text-slate-500 dark:text-slate-400">{row.subject}</span>
                     </td>
-                    <td className="py-2.5 pr-4 font-mono tabular-nums text-slate-700">
+                    <td className="py-2.5 pr-4 font-mono tabular-nums text-slate-700 dark:text-slate-300">
                       {row.questionsCount}
                     </td>
-                    <td className="py-2.5 pr-4 font-mono font-bold tabular-nums text-slate-900">
+                    <td className="py-2.5 pr-4 font-mono font-bold tabular-nums text-slate-900 dark:text-slate-100">
                       {row.avgSeconds}s
                     </td>
-                    <td className="py-2.5 pr-4 font-mono tabular-nums text-slate-700">
+                    <td className="py-2.5 pr-4 font-mono tabular-nums text-slate-700 dark:text-slate-300">
                       {row.accuracyPct}%
                     </td>
                     <td className="py-2.5 font-semibold">
                       {row.pacingStatus === 'slow_drain' ? (
-                        <span className="text-red-700">Slow time drain (&gt;50s)</span>
+                        <span className="text-red-700 dark:text-red-400">Slow time drain (&gt;50s)</span>
                       ) : row.pacingStatus === 'fast' ? (
-                        <span className="text-[#0B6E4F]">Fast &amp; sharp (≤35s)</span>
+                        <span className="text-[#0B6E4F] dark:text-emerald-400">Fast &amp; sharp (≤35s)</span>
                       ) : (
-                        <span className="text-slate-700">On exam pace</span>
+                        <span className="text-slate-700 dark:text-slate-300">On exam pace</span>
                       )}
                     </td>
                   </tr>
@@ -790,8 +921,8 @@ export const CbtMockRunner: React.FC<CbtMockRunnerProps> = ({ profile, onMockSub
 
         <section className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-lg font-bold text-slate-900">
-              Full answer key &amp; explanations ({filteredReviewQuestions.length})
+            <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+              Full answer key &amp; 9-part reviews ({filteredReviewQuestions.length})
             </h2>
             <div className="flex flex-wrap items-center gap-1.5">
               <button
@@ -803,7 +934,7 @@ export const CbtMockRunner: React.FC<CbtMockRunnerProps> = ({ profile, onMockSub
                 className={`min-h-[36px] rounded-lg px-3 py-1 text-xs font-semibold ${
                   reviewMissedOnly
                     ? 'bg-red-700 text-white'
-                    : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    : 'border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
                 }`}
               >
                 {reviewMissedOnly ? 'Showing missed only' : 'Missed only'}
@@ -819,7 +950,7 @@ export const CbtMockRunner: React.FC<CbtMockRunnerProps> = ({ profile, onMockSub
                   className={`min-h-[36px] rounded-lg px-3 py-1 text-xs font-semibold ${
                     reviewSubjectFilter === subj
                       ? 'bg-[#0B6E4F] text-white'
-                      : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      : 'border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
                   }`}
                 >
                   {subj === 'all' ? `All (${questions.length})` : subj}
@@ -829,40 +960,88 @@ export const CbtMockRunner: React.FC<CbtMockRunnerProps> = ({ profile, onMockSub
           </div>
 
           {visibleReviewQuestions.length === 0 ? (
-            <div className="rounded-2xl border border-slate-200 bg-white p-6 text-sm text-slate-600">
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 text-sm text-slate-600 dark:text-slate-400">
               No questions match this filter — great work!
             </div>
           ) : (
             visibleReviewQuestions.map((q: any, idx: number) => {
-              const picked = answers[q.id];
+              const picked = answers[q.id] || null;
               const ok = picked === q.correctOption;
-              const chosenExp = picked ? q.optionExplanations?.[picked] : null;
+              const outcome: 'correct' | 'incorrect' | 'skipped' = !picked
+                ? 'skipped'
+                : ok
+                  ? 'correct'
+                  : 'incorrect';
+              const chosenExp = picked ? q.optionExplanations?.[picked] || null : null;
+              const isExpanded = expandedReviewIds.has(q.id);
+              const isSaved = savedIds.has(q.id);
+
               return (
-                <article key={q.id} className="rounded-2xl border border-slate-200 bg-white p-5 space-y-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                <article key={q.id} className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
                     <span>
-                      Q{idx + 1} · {q.subject} · {q.topic}
+                      Q{idx + 1} · <strong className="text-slate-800 dark:text-slate-200">{q.subject}</strong> · {q.topic}
                     </span>
-                    <span className={ok ? 'font-semibold text-emerald-800' : 'font-semibold text-red-800'}>
-                      {ok
-                        ? `Correct (${picked})`
-                        : picked
-                          ? `You picked ${picked} · Correct is ${q.correctOption}`
-                          : `Unanswered · Correct is ${q.correctOption}`}
-                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className={ok ? 'font-semibold text-emerald-800 dark:text-emerald-400' : 'font-semibold text-red-800 dark:text-red-400'}>
+                        {ok
+                          ? `Correct (${picked})`
+                          : picked
+                            ? `You picked ${picked} · Correct is ${q.correctOption}`
+                            : `Unanswered · Correct is ${q.correctOption}`}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleSaveMockQuestion(q)}
+                        className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold ${
+                          isSaved
+                            ? 'border-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 text-[#0B6E4F] dark:text-emerald-300'
+                            : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-[#0B6E4F]'
+                        }`}
+                      >
+                        {isSaved ? <BookmarkCheck className="h-3 w-3" /> : <Bookmark className="h-3 w-3" />}
+                        {isSaved ? 'Saved' : 'Save'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleExpand9Part(q.id)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-1 text-[11px] font-semibold text-slate-800 dark:text-slate-200 hover:border-[#0B6E4F] hover:text-[#0B6E4F]"
+                      >
+                        {isExpanded ? 'Hide full 9-part review' : 'Open full 9-part review'}
+                        {isExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                      </button>
+                    </div>
                   </div>
-                  <p className="text-sm font-semibold text-slate-900">{q.stem}</p>
-                  {chosenExp && !ok && (
-                    <p className="text-xs text-red-900 bg-red-50 rounded-lg p-3">
-                      <strong>Your choice ({picked}):</strong> {chosenExp.represents} — {chosenExp.whereBroke}
-                    </p>
+                  <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    <MathFormulaText text={q.stem} />
+                  </p>
+
+                  {isExpanded ? (
+                    <FivePartExplanation
+                      question={q}
+                      selectedOption={picked}
+                      outcome={outcome}
+                      selectedExplanation={chosenExp}
+                      hasTwin={false}
+                      onTryFreshQuestion={() => toggleExpand9Part(q.id)}
+                      isSaved={isSaved}
+                      onToggleSaveQuestion={() => handleToggleSaveMockQuestion(q)}
+                    />
+                  ) : (
+                    <>
+                      {chosenExp && !ok && (
+                        <p className="text-xs text-red-900 dark:text-red-200 bg-red-50 dark:bg-red-950/40 rounded-lg p-3">
+                          <strong>Your choice ({picked}):</strong> {chosenExp.represents} — {chosenExp.whereBroke}
+                        </p>
+                      )}
+                      <p className="text-xs text-slate-700 dark:text-slate-300 whitespace-pre-line font-mono bg-slate-50 dark:bg-slate-800/70 rounded-lg p-3">
+                        <MathFormulaText text={q.workedSolution} />
+                      </p>
+                      <p className="text-xs text-slate-600 dark:text-slate-400">
+                        <strong>Analogy:</strong> {q.analogy}
+                      </p>
+                    </>
                   )}
-                  <p className="text-xs text-slate-700 whitespace-pre-line font-mono bg-slate-50 rounded-lg p-3">
-                    {q.workedSolution}
-                  </p>
-                  <p className="text-xs text-slate-600">
-                    <strong>Analogy:</strong> {q.analogy}
-                  </p>
                 </article>
               );
             })
@@ -873,13 +1052,77 @@ export const CbtMockRunner: React.FC<CbtMockRunnerProps> = ({ profile, onMockSub
               <button
                 type="button"
                 onClick={() => setShowAllReview(true)}
-                className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-5 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50"
+                className="min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-5 py-2 text-sm font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-700"
               >
                 Show all {filteredReviewQuestions.length} questions ({filteredReviewQuestions.length - visibleReviewQuestions.length} more)
               </button>
             </div>
           )}
         </section>
+
+        {showMockSummaryModal && (
+          <SessionSummaryModal
+            title={`${exam} Timed CBT Mock`}
+            summary={mockSummary}
+            onClose={() => setShowMockSummaryModal(false)}
+          />
+        )}
+
+        {showShareCardModal && (() => {
+          const cleanName = (userFirstName || 'Candidate').trim();
+          const refSlug =
+            userId && cleanName
+              ? `${cleanName.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 6) || 'STUDY'}-SY${userId}`
+              : null;
+          const shareUrl = refSlug
+            ? `${window.location.origin}/?ref=${encodeURIComponent(refSlug)}`
+            : window.location.origin;
+          const accuracyPct = totalItems > 0 ? Math.round((totalCorrect / totalItems) * 100) : 0;
+          const avgPaceSec =
+            Array.isArray(submittedResult.pacingAudit) && submittedResult.pacingAudit.length > 0
+              ? Math.round(
+                  submittedResult.pacingAudit.reduce(
+                    (acc: number, r: any) => acc + Number(r.avgSeconds || 0),
+                    0
+                  ) / submittedResult.pacingAudit.length
+                )
+              : null;
+          const subjectRows = Object.entries(breakdown).map(([subj, st]: [string, any]) => ({
+            label: subj,
+            valueText: `${st.correct}/${st.total}`,
+            ratio: st.total > 0 ? st.correct / st.total : 0,
+          }));
+          return (
+            <ShareScoreCardModal
+              payload={{
+                kind: 'cbt_mock',
+                studentName: cleanName,
+                kicker: `${exam} Timed CBT Mock`,
+                headline:
+                  exam === 'UTME'
+                    ? 'JAMB UTME Timed Mock Result'
+                    : 'WAEC WASSCE Objective Mock Result',
+                heroScore:
+                  est && est.hasEnoughEvidence ? est.label : `${accuracyPct}%`,
+                heroSublabel:
+                  est && est.hasEnoughEvidence
+                    ? `${totalCorrect} of ${totalItems} correct · Target ${est.target}/400`
+                    : `${totalCorrect} of ${totalItems} questions answered correctly`,
+                badgeLine: `${Object.keys(breakdown).length} subjects timed`,
+                stats: [
+                  { label: 'Accuracy', value: `${accuracyPct}%` },
+                  { label: 'Score', value: `${totalCorrect}/${totalItems}` },
+                  { label: 'Exam Pace', value: avgPaceSec ? `${avgPaceSec}s/Q` : 'Timed' },
+                ],
+                breakdown: subjectRows,
+                challengePrompt: `I just scored ${accuracyPct}% on my ${exam} CBT Mock on SmartYou — think you can beat my pace?`,
+                shareUrl,
+                filenameSlug: `smartyou-${exam.toLowerCase()}-mock-${accuracyPct}pct`,
+              }}
+              onClose={() => setShowShareCardModal(false)}
+            />
+          );
+        })()}
       </div>
     );
   }
@@ -956,7 +1199,7 @@ export const CbtMockRunner: React.FC<CbtMockRunnerProps> = ({ profile, onMockSub
                 }`}
               >
                 <PenLine className="h-4 w-4 text-[#0B6E4F] dark:text-emerald-400" />
-                {showScratchpad ? 'Hide sheet' : 'Rough work (R)'}
+                {showScratchpad ? 'Hide sheet' : 'Rough work (W)'}
               </button>
               <button
                 type="button"
@@ -1090,7 +1333,7 @@ export const CbtMockRunner: React.FC<CbtMockRunnerProps> = ({ profile, onMockSub
                   })}
               </div>
 
-              <div className="flex items-center justify-between pt-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
                 <button
                   type="button"
                   disabled={currentIdx === 0}
@@ -1099,21 +1342,38 @@ export const CbtMockRunner: React.FC<CbtMockRunnerProps> = ({ profile, onMockSub
                 >
                   Previous (P)
                 </button>
-                <button
-                  type="button"
-                  disabled={currentIdx >= questions.length - 1}
-                  onClick={() => setCurrentIdx((i) => Math.min(questions.length - 1, i + 1))}
-                  className="min-h-[44px] rounded-xl bg-slate-900 dark:bg-emerald-600 px-5 py-2 text-sm font-semibold text-white disabled:opacity-40"
-                >
-                  Next question (N)
-                </button>
+                <div className="flex items-center gap-2">
+                  {answers[q.id] && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setAnswers((prev) => {
+                          const next = { ...prev };
+                          delete next[q.id];
+                          return next;
+                        })
+                      }
+                      className="min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700"
+                    >
+                      Clear choice (R)
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={currentIdx >= questions.length - 1}
+                    onClick={() => setCurrentIdx((i) => Math.min(questions.length - 1, i + 1))}
+                    className="min-h-[44px] rounded-xl bg-slate-900 dark:bg-emerald-600 px-5 py-2 text-sm font-semibold text-white disabled:opacity-40"
+                  >
+                    Next question (N)
+                  </button>
+                </div>
               </div>
 
-              {/* Compact JAMB CBT Keyboard Legend */}
+              {/* Authentic JAMB 8-Key CBT Keyboard Legend */}
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-slate-100 dark:border-slate-800 pt-3 text-[11px] text-slate-500 dark:text-slate-400">
                 <span className="inline-flex items-center gap-1 font-semibold text-slate-700 dark:text-slate-300">
                   <Keyboard className="h-3.5 w-3.5 text-[#0B6E4F] dark:text-emerald-400" />
-                  JAMB Keys:
+                  JAMB 8 Keys:
                 </span>
                 <span>
                   <kbd className="rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-1.5 py-0.5 font-mono text-slate-700 dark:text-slate-200">
@@ -1133,6 +1393,18 @@ export const CbtMockRunner: React.FC<CbtMockRunnerProps> = ({ profile, onMockSub
                 </span>
                 <span>
                   <kbd className="rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-1.5 py-0.5 font-mono text-slate-700 dark:text-slate-200">
+                    R
+                  </kbd>{' '}
+                  Redo/Clear
+                </span>
+                <span>
+                  <kbd className="rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-1.5 py-0.5 font-mono text-slate-700 dark:text-slate-200">
+                    S
+                  </kbd>{' '}
+                  Submit
+                </span>
+                <span>
+                  <kbd className="rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-1.5 py-0.5 font-mono text-slate-700 dark:text-slate-200">
                     F
                   </kbd>{' '}
                   Flag
@@ -1145,15 +1417,9 @@ export const CbtMockRunner: React.FC<CbtMockRunnerProps> = ({ profile, onMockSub
                 </span>
                 <span>
                   <kbd className="rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-1.5 py-0.5 font-mono text-slate-700 dark:text-slate-200">
-                    R
+                    W
                   </kbd>{' '}
                   Rough work
-                </span>
-                <span>
-                  <kbd className="rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-1.5 py-0.5 font-mono text-slate-700 dark:text-slate-200">
-                    S
-                  </kbd>{' '}
-                  Submit
                 </span>
               </div>
             </article>

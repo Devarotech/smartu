@@ -210,33 +210,69 @@ export function generateReturningBriefing(params: {
     };
   }
 
-  // Describe exact error pattern from real attempts
-  const targetSkillId = priorityState?.skillId || recentMiss?.skillId || latestAttempt.skillId;
-  const targetSkill = skills.find((s) => s.id === targetSkillId);
+  // Describe exact error pattern from real attempts — NEVER mix a skill from one subject
+  // with an attempt or misconception from a different subject/skill.
+  const skillById = new Map(skills.map((s) => [s.id, s]));
+  const questionById = new Map(questions.map((q) => [q.id, q]));
 
-  if (recentMiss) {
-    const missedQ = questions.find((q) => q.id === recentMiss.questionId);
+  const isSubjectConsistent = (attempt: AttemptRecord): boolean => {
+    const sk = skillById.get(attempt.skillId);
+    const q = questionById.get(attempt.questionId);
+    if (!sk) return false;
+    if (q && q.subject !== sk.subject) return false;
+    return true;
+  };
+
+  const validRecentMiss =
+    incorrectAttempts.find(isSubjectConsistent) || allMisses.find(isSubjectConsistent) || null;
+
+  // Prefer the skill from the student's most recent unresolved miss if it is priority/developing;
+  // otherwise use the top priority skill and match ONLY misses belonging to that exact skill.
+  const recentMissState = validRecentMiss
+    ? skillStates.find((s) => s.skillId === validRecentMiss.skillId)
+    : undefined;
+
+  const chosenState =
+    (recentMissState && (recentMissState.status === 'priority' || recentMissState.status === 'developing')
+      ? recentMissState
+      : priorityState) || null;
+
+  const targetSkillId =
+    chosenState?.skillId || validRecentMiss?.skillId || latestAttempt.skillId;
+  const targetSkill = skillById.get(targetSkillId) || null;
+
+  // Strictly scope evidence misses to targetSkillId so recommendations never cross subjects
+  const matchingMisses = ordered.filter(
+    (a) =>
+      a.outcome === 'incorrect' &&
+      a.skillId === targetSkillId &&
+      isSubjectConsistent(a)
+  );
+  const targetMiss = matchingMisses[0] || null;
+
+  if (targetMiss && targetSkill) {
+    const missedQ = questionById.get(targetMiss.questionId);
     const optExp =
-      recentMiss.selectedOption && missedQ?.optionExplanations
-        ? missedQ.optionExplanations[recentMiss.selectedOption]
+      targetMiss.selectedOption && missedQ?.optionExplanations
+        ? missedQ.optionExplanations[targetMiss.selectedOption]
         : null;
-    const samePatternCount = ordered.filter(
-      (a) =>
-        a.outcome === 'incorrect' &&
-        recentMiss.misconceptionId &&
-        a.misconceptionId === recentMiss.misconceptionId
-    ).length;
+    const samePatternCount = targetMiss.misconceptionId
+      ? matchingMisses.filter((a) => a.misconceptionId === targetMiss.misconceptionId).length
+      : matchingMisses.length;
 
     if (optExp?.misconceptionLabel) {
-      errorPatternSummary = `Error pattern spotted (${samePatternCount}×): ${optExp.misconceptionLabel} — ${optExp.whereBroke}`;
-      whyThisLesson = `Chosen because in ${samePatternCount} saved attempt${samePatternCount === 1 ? '' : 's'} on ${targetSkill?.name || 'this skill'}, you picked option ${recentMiss.selectedOption} (${optExp.misconceptionLabel}). Today we will fix that exact step using ${priorityState?.recommendedHelpType.replace(/_/g, ' ') || 'worked steps'} and test a fresh question.`;
+      errorPatternSummary = `Error pattern spotted (${samePatternCount}× in ${targetSkill.subject}): ${optExp.misconceptionLabel} — ${optExp.whereBroke}`;
+      whyThisLesson = `Chosen because in ${samePatternCount} saved ${targetSkill.subject} attempt${samePatternCount === 1 ? '' : 's'} on ${targetSkill.name}, you picked option ${targetMiss.selectedOption} (${optExp.misconceptionLabel}). Today we will fix that exact step using ${(chosenState?.recommendedHelpType || 'worked_steps').replace(/_/g, ' ')} and test a fresh question.`;
+    } else if (targetMiss.marksTotal !== null && targetMiss.marksEarned !== null) {
+      errorPatternSummary = `Written answer scored ${targetMiss.marksEarned}/${targetMiss.marksTotal} marks on ${targetSkill.subject} (${targetSkill.topic}).`;
+      whyThisLesson = `Chosen directly from your ${targetMiss.marksEarned}/${targetMiss.marksTotal}-mark written attempt on ${targetSkill.name} (${targetSkill.subject}) ${timePhrase}.`;
     } else {
-      errorPatternSummary = `You missed ${targetSkill?.name || 'this skill'} on ${missedQ?.topic || 'your last drill'}.`;
-      whyThisLesson = `Chosen directly from your missed attempt on ${targetSkill?.name || 'this skill'} ${timePhrase}.`;
+      errorPatternSummary = `You missed ${targetSkill.name} in ${targetSkill.subject} (${missedQ?.topic || targetSkill.topic}).`;
+      whyThisLesson = `Chosen directly from your missed ${targetSkill.subject} attempt on ${targetSkill.name} ${timePhrase}.`;
     }
-  } else if (priorityState) {
-    errorPatternSummary = priorityState.priorityReason;
-    whyThisLesson = `Chosen because ${targetSkill?.name || 'this skill'} is currently marked Priority (${priorityState.priorityReason || 'needs unaided confirmation'}).`;
+  } else if (chosenState && targetSkill) {
+    errorPatternSummary = chosenState.priorityReason;
+    whyThisLesson = `Chosen because ${targetSkill.subject} — ${targetSkill.name} is currently marked Priority (${chosenState.priorityReason || 'needs unaided confirmation'}).`;
   }
 
   const breadthSkill = skills.find(

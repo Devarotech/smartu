@@ -208,17 +208,41 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({ onRetestSaved 
               <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">{m.stem}</h2>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 text-sm">
-                <div className="rounded-xl border border-red-100 dark:border-red-900/50 bg-red-50/70 dark:bg-red-950/35 p-3.5">
+                <div className="rounded-xl border border-red-100 dark:border-red-900/50 bg-red-50/70 dark:bg-red-950/35 p-3.5 space-y-1.5">
                   <span className="text-xs font-bold text-red-800 dark:text-red-300">
-                    Your choice ({m.selectedOption || 'Written'})
+                    {m.format === 'wassce_theory' || m.writtenWork
+                      ? `Your written working${
+                          typeof m.marksEarned === 'number' && typeof m.marksTotal === 'number'
+                            ? ` (${m.marksEarned}/${m.marksTotal} marks)`
+                            : ''
+                        }`
+                      : `Your choice (${m.selectedOption || 'Unanswered'})`}
                   </span>
-                  <p className="mt-1 text-slate-800 dark:text-slate-200">
-                    {m.chosenExplanation?.represents || m.writtenWork || 'Missed step'}
-                  </p>
+                  {m.writtenWork ? (
+                    <>
+                      <p className="text-slate-800 dark:text-slate-200 whitespace-pre-line font-mono text-xs">
+                        {m.writtenWork}
+                      </p>
+                      {m.theoryReport?.feedbackSummary && (
+                        <p className="text-xs text-red-900 dark:text-red-200">
+                          {m.theoryReport.feedbackSummary}
+                        </p>
+                      )}
+                      {m.teacherFeedback && (
+                        <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                          Teacher note: {m.teacherFeedback}
+                        </p>
+                      )}
+                    </>
+                  ) : (
+                    <p className="text-slate-800 dark:text-slate-200">
+                      {m.chosenExplanation?.represents || 'Missed step'}
+                    </p>
+                  )}
                 </div>
                 <div className="rounded-xl border border-emerald-100 dark:border-emerald-900/50 bg-emerald-50/70 dark:bg-emerald-950/35 p-3.5">
                   <span className="text-xs font-bold text-emerald-800 dark:text-emerald-300">
-                    Correct reasoning ({m.correctOption})
+                    {m.correctOption ? `Correct reasoning (${m.correctOption})` : 'Model marking scheme'}
                   </span>
                   <p className="mt-1 text-slate-800 dark:text-slate-200 whitespace-pre-line">{m.workedSolution}</p>
                 </div>

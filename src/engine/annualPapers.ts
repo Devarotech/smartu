@@ -1,4 +1,4 @@
-import type { QuestionRecord } from './types.ts';
+import type { CompletenessLabel, KeyAuthority, QuestionRecord } from './types.ts';
 
 export const PAPER_START_YEAR = 2000;
 export const PAPER_END_YEAR = 2026;
@@ -17,7 +17,11 @@ export interface AssembledAnnualPaper {
   year: number;
   paperPart: AnnualPaperPart;
   paperType: AnnualPaperType;
+  completenessStatus: CompletenessLabel;
+  keyAuthority: KeyAuthority;
   provenanceLabel: string;
+  missingNotes: string[];
+  unresolvedCount: number;
   targetQuestionCount: number;
   durationSeconds: number;
   questions: QuestionRecord[];
@@ -29,11 +33,9 @@ export function getTargetPaperSize(exam: 'UTME' | 'WASSCE', subject: string): nu
 }
 
 /**
- * Deterministically assembles a complete annual exam paper (2000–2026) for a subject, exam, and paper part.
- * - Paper 1 (Objective): prefers verified published `licensed_past_question` items for (exam, subject, year);
- *   otherwise assembles a deterministic syllabus-balanced annual slice from the 1,000+ subject bank.
- * - Paper 2 (WASSCE Theory): serves rubric-graded `wassce_theory` items for that subject (or multi-subject fallback).
- * - Paper 3 (WAEC Practical): serves `practical_style` lab/graph/titration items for that subject.
+ * Deterministically assembles an annual exam paper (2000–2026) with transparent
+ * Section 3 completeness labels (`complete_paper`, `partial_paper`, `year_collection`, `original_practice`).
+ * Never assigns invented historical years or official completeness to original syllabus practice.
  */
 export function assembleAnnualPaperQuestions(params: {
   subject: string;
@@ -50,23 +52,34 @@ export function assembleAnnualPaperQuestions(params: {
     const subjectTheory = publishedQuestions
       .filter((q) => q.subject === subject && q.format === 'wassce_theory')
       .sort((a, b) => a.id.localeCompare(b.id));
-    const pool = subjectTheory.length > 0
-      ? subjectTheory
-      : publishedQuestions
-          .filter((q) => q.format === 'wassce_theory')
-          .sort((a, b) => a.id.localeCompare(b.id));
+    const pool =
+      subjectTheory.length > 0
+        ? subjectTheory
+        : publishedQuestions
+            .filter((q) => q.format === 'wassce_theory')
+            .sort((a, b) => a.id.localeCompare(b.id));
     const offset = (clampedYear - PAPER_START_YEAR) % Math.max(1, pool.length);
     const rotated = pool.map((_, i) => pool[(offset + i) % pool.length]);
+    const unresolvedCount = rotated.filter((q) => q.conflictStatus === 'unresolved').length;
+    const missingNotes = [
+      subjectTheory.length > 0
+        ? `Official WASSCE ${clampedYear} Paper 2 (Theory) licensed scan not uploaded yet; showing verified Original Practice rubric items.`
+        : `No ${subject}-specific WASSCE Paper 2 theory items uploaded yet; showing cross-subject Original Practice theory rubrics.`,
+    ];
     return {
       exam: 'WASSCE',
       subject,
       year: clampedYear,
       paperPart,
       paperType: 'exam_style_syllabus_paper',
+      completenessStatus: 'original_practice',
+      keyAuthority: 'smartyou_verified_solution',
       provenanceLabel:
         subjectTheory.length > 0
-          ? `WASSCE ${clampedYear} Paper 2 Theory (${subject} Rubric Bank)`
-          : `WASSCE ${clampedYear} Paper 2 Theory (Multi-Subject Rubric Sampler)`,
+          ? `Original Practice — WASSCE Paper 2 Theory (${subject} Rubric Bank)`
+          : `Original Practice — WASSCE Paper 2 Theory (Multi-Subject Rubric Sampler)`,
+      missingNotes,
+      unresolvedCount,
       targetQuestionCount: rotated.length,
       durationSeconds: Math.max(900, rotated.length * 420),
       questions: rotated,
@@ -77,23 +90,34 @@ export function assembleAnnualPaperQuestions(params: {
     const subjectPrac = publishedQuestions
       .filter((q) => q.subject === subject && q.format === 'practical_style')
       .sort((a, b) => a.id.localeCompare(b.id));
-    const pool = subjectPrac.length > 0
-      ? subjectPrac
-      : publishedQuestions
-          .filter((q) => q.format === 'practical_style')
-          .sort((a, b) => a.id.localeCompare(b.id));
+    const pool =
+      subjectPrac.length > 0
+        ? subjectPrac
+        : publishedQuestions
+            .filter((q) => q.format === 'practical_style')
+            .sort((a, b) => a.id.localeCompare(b.id));
     const offset = (clampedYear - PAPER_START_YEAR) % Math.max(1, pool.length);
     const rotated = pool.map((_, i) => pool[(offset + i) % pool.length]);
+    const unresolvedCount = rotated.filter((q) => q.conflictStatus === 'unresolved').length;
+    const missingNotes = [
+      subjectPrac.length > 0
+        ? `Official WAEC ${clampedYear} Paper 3 Practical readings not uploaded yet; showing clearly labelled Original Practice lab items.`
+        : `No ${subject}-specific Paper 3 practical items uploaded yet; showing Alternative-to-Practical Original Practice items.`,
+    ];
     return {
       exam: 'WASSCE',
       subject,
       year: clampedYear,
       paperPart,
       paperType: 'exam_style_syllabus_paper',
+      completenessStatus: 'original_practice',
+      keyAuthority: 'smartyou_verified_solution',
       provenanceLabel:
         subjectPrac.length > 0
-          ? `WAEC ${clampedYear} Paper 3 Practical (${subject} Lab Series)`
-          : `WAEC ${clampedYear} Paper 3 Practical (Alternative-to-Practical Sampler)`,
+          ? `Original Practice — WAEC Paper 3 Practical (${subject} Lab Series)`
+          : `Original Practice — WAEC Paper 3 Alternative-to-Practical`,
+      missingNotes,
+      unresolvedCount,
       targetQuestionCount: rotated.length,
       durationSeconds: Math.max(900, rotated.length * 240),
       questions: rotated,
@@ -116,20 +140,60 @@ export function assembleAnnualPaperQuestions(params: {
 
   if (licensed.length > 0) {
     const durationSeconds = Math.max(600, licensed.length * (exam === 'UTME' ? 45 : 60));
+    const hasCompleteTag =
+      licensed.length >= targetQuestionCount &&
+      licensed.every((q) => q.completenessStatus === 'complete_paper');
+    const isPartial = licensed.length < targetQuestionCount;
+    const completenessStatus: CompletenessLabel = hasCompleteTag
+      ? 'complete_paper'
+      : isPartial
+        ? 'partial_paper'
+        : 'year_collection';
+    const missingNotes: string[] = [];
+    if (isPartial) {
+      missingNotes.push(
+        `Verified ${licensed.length} of ${targetQuestionCount} expected ${exam} ${clampedYear} items (${targetQuestionCount - licensed.length} missing).`
+      );
+    }
+    const missingDiagrams = licensed.filter(
+      (q) => /diagram|figure|graph|shown above|shown below/i.test(q.stem) && !q.diagramNote?.trim()
+    ).length;
+    if (missingDiagrams > 0) {
+      missingNotes.push(`${missingDiagrams} item(s) reference a diagram without an attached figure.`);
+    }
+    const unresolvedCount = licensed.filter((q) => q.conflictStatus === 'unresolved').length;
+    if (unresolvedCount > 0) {
+      missingNotes.push(`${unresolvedCount} disputed/unresolved item(s) excluded from score.`);
+    }
+    const keyAuthority: KeyAuthority = licensed.every(
+      (q) => q.keyAuthority === 'official_marking_scheme'
+    )
+      ? 'official_marking_scheme'
+      : 'publisher_key';
+
     return {
       exam,
       subject,
       year: clampedYear,
       paperPart: 'paper1_objective',
       paperType: 'licensed_past_paper',
-      provenanceLabel: `Official Licensed ${exam} ${clampedYear} Past Paper`,
+      completenessStatus,
+      keyAuthority,
+      provenanceLabel:
+        completenessStatus === 'complete_paper'
+          ? `Complete Paper — Verified ${exam} ${clampedYear}`
+          : completenessStatus === 'partial_paper'
+            ? `Partial Paper — ${licensed.length}/${targetQuestionCount} verified ${exam} ${clampedYear} items`
+            : `Year Collection — ${exam} ${clampedYear} (${licensed.length} items)`,
+      missingNotes,
+      unresolvedCount,
       targetQuestionCount: licensed.length,
       durationSeconds,
       questions: licensed,
     };
   }
 
-  // 2. Assemble deterministic, syllabus-balanced annual Exam-Style Paper from the 1,000+ verified subject bank
+  // 2. Assemble deterministic, syllabus-balanced Original Practice set (explicitly labelled!)
   const objPool = publishedQuestions
     .filter((q) => q.subject === subject && q.options !== null)
     .sort((a, b) => a.id.localeCompare(b.id));
@@ -141,7 +205,11 @@ export function assembleAnnualPaperQuestions(params: {
       year: clampedYear,
       paperPart: 'paper1_objective',
       paperType: 'exam_style_syllabus_paper',
-      provenanceLabel: `SmartYou ${exam} ${clampedYear} Exam-Style Paper`,
+      completenessStatus: 'original_practice',
+      keyAuthority: 'smartyou_verified_solution',
+      provenanceLabel: `Original Practice — ${exam} ${subject}`,
+      missingNotes: [`No verified ${exam} ${clampedYear} ${subject} items available yet.`],
+      unresolvedCount: 0,
       targetQuestionCount: 0,
       durationSeconds: 1800,
       questions: [],
@@ -188,6 +256,7 @@ export function assembleAnnualPaperQuestions(params: {
   }
 
   const durationSeconds = picked.length * (exam === 'UTME' ? 45 : 60);
+  const unresolvedCount = picked.filter((q) => q.conflictStatus === 'unresolved').length;
 
   return {
     exam,
@@ -195,7 +264,13 @@ export function assembleAnnualPaperQuestions(params: {
     year: clampedYear,
     paperPart: 'paper1_objective',
     paperType: 'exam_style_syllabus_paper',
-    provenanceLabel: `SmartYou ${exam} ${clampedYear} Exam-Style Paper (Syllabus Series)`,
+    completenessStatus: 'original_practice',
+    keyAuthority: 'smartyou_verified_solution',
+    provenanceLabel: `Original Practice — ${exam} Syllabus Set (Aligned to ${clampedYear} format)`,
+    missingNotes: [
+      `Official licensed ${exam} ${clampedYear} ${subject} paper not uploaded yet. Upload an authorised paper in Content Integrity or practise this clearly labelled Original Practice set.`,
+    ],
+    unresolvedCount,
     targetQuestionCount: picked.length,
     durationSeconds,
     questions: picked,

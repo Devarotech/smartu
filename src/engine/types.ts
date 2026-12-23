@@ -48,6 +48,17 @@ export interface SkillRecord {
   description: string;
 }
 
+export type CompletenessLabel =
+  | 'complete_paper'
+  | 'partial_paper'
+  | 'year_collection'
+  | 'original_practice';
+export type KeyAuthority =
+  | 'official_marking_scheme'
+  | 'publisher_key'
+  | 'smartyou_verified_solution';
+export type ConflictStatus = 'verified' | 'disputed' | 'unresolved';
+
 export interface QuestionRecord {
   id: string;
   subject: string;
@@ -57,6 +68,8 @@ export interface QuestionRecord {
   format: QuestionFormat;
   difficulty: 1 | 2 | 3;
   stem: string;
+  passageTitle?: string | null;
+  passageText?: string | null;
   options: Record<string, string> | null;
   correctOption: string;
   optionExplanations: Record<string, OptionExplanation>;
@@ -69,6 +82,16 @@ export interface QuestionRecord {
   markingScheme: MarkingCriterion[] | null;
   twinQuestionId: string | null;
   sourceType: SourceType;
+  completenessStatus?: CompletenessLabel;
+  keyAuthority?: KeyAuthority;
+  sourceReference?: string | null;
+  candidateType?: 'school' | 'private' | 'all';
+  examSession?: string | null;
+  conflictStatus?: ConflictStatus;
+  conflictNote?: string | null;
+  memoryTrick?: string | null;
+  keyTakeaway?: string | null;
+  watchOutAction?: string | null;
   year: number | null;
   paper: string | null;
   questionNo: number | null;
@@ -96,6 +119,8 @@ export interface AttemptRecord {
   hintsUsed: number;
   helpType: HelpType;
   isNewQuestion: boolean;
+  isRetry?: boolean;
+  originalAttemptId?: number | null;
   attemptMode: AttemptMode;
   sessionType: 'diagnostic' | 'guided' | 'mock' | 'mistake_retest';
   timeSpentMs: number;

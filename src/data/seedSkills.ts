@@ -275,7 +275,7 @@ export const SEED_SKILLS: SkillRecord[] = [
   {
     id: 'acct_ledger_trial_balance',
     subject: 'Financial Accounting',
-    topic: 'Double Entry & Trial Balance',
+    topic: 'Double-Entry Ledger & Trial Balance',
     name: 'Apply double-entry rules, trial balance columns, and error classification',
     prerequisiteSkillId: null,
     syllabusRef: 'WAEC-ACCT-LED-01',
@@ -335,7 +335,7 @@ export const SEED_SKILLS: SkillRecord[] = [
   {
     id: 'fmath_calculus_diff_int',
     subject: 'Further Mathematics',
-    topic: 'Calculus: Differentiation & Integration',
+    topic: 'Calculus (Differentiation & Integration)',
     name: 'Differentiate polynomials, find stationary points, and evaluate definite integrals',
     prerequisiteSkillId: 'math_quadratic_roots',
     syllabusRef: 'WAEC-FMATH-CAL-01',
@@ -375,11 +375,20 @@ export const SEED_SKILLS: SkillRecord[] = [
   {
     id: 'chem_organic_electrolysis',
     subject: 'Chemistry',
-    topic: 'Organic Chemistry & Electrolysis',
-    name: 'Identify homologous series formulas and compute Faraday electrolysis quantities',
+    topic: 'Electrolysis & Faraday Laws',
+    name: 'Compute Faraday electrolysis quantities, charge Q = It, and electrode products',
     prerequisiteSkillId: 'chem_mole_concept',
-    syllabusRef: 'JAMB-CHEM-ORG-05',
-    description: 'Apply alkane/alkene/alkyne formulas, IUPAC naming, and Q = It / Faraday’s laws.',
+    syllabusRef: 'WAEC-CHEM-ELEC-05',
+    description: 'Apply Q = I × t (with time in seconds), 1 F = 96,500 C, and selective ion discharge at anode/cathode.',
+  },
+  {
+    id: 'chem_organic_hydrocarbons',
+    subject: 'Chemistry',
+    topic: 'Organic Chemistry: Hydrocarbons & Functional Groups',
+    name: 'Identify homologous series formulas, IUPAC names, functional groups, and organic reactions',
+    prerequisiteSkillId: 'chem_mole_concept',
+    syllabusRef: 'WAEC-CHEM-ORG-06',
+    description: 'Distinguish alkanes (CₙH₂ₙ₊₂), alkenes (CₙH₂ₙ), alkynes (CₙH₂ₙ₋₂), alkanols (-OH), isomerism, and bromine-water unsaturation tests.',
   },
   {
     id: 'math_probability_stats',
@@ -402,7 +411,7 @@ export const SEED_SKILLS: SkillRecord[] = [
   {
     id: 'bio_human_systems',
     subject: 'Biology',
-    topic: 'Human Physiology & Homeostasis',
+    topic: 'Human Systems & Reproduction',
     name: 'Match human circulatory, endocrine, nervous, and excretory organs to functions',
     prerequisiteSkillId: null,
     syllabusRef: 'WAEC-BIO-PHYS-04',
@@ -503,6 +512,44 @@ export const SEED_SKILLS: SkillRecord[] = [
     prerequisiteSkillId: null,
     syllabusRef: 'WAEC-COMP-ALG-03',
     description: 'Trace inclusive loops cleanly, distinguish ALU/CU/RAM/Cache, and identify phishing/ransomware.',
+  },
+
+  // High-Yield WAEC Chief Examiner & JAMB Core Gaps
+  {
+    id: 'math_circle_geometry',
+    subject: 'Mathematics',
+    topic: 'Circle Geometry',
+    name: 'Apply circle theorems: angle at centre, cyclic quadrilaterals, and alternate segment',
+    prerequisiteSkillId: 'math_trig_bearings',
+    syllabusRef: 'WAEC-MATH-GEO-06',
+    description: 'Link centre angle = 2× circumference angle, opposite cyclic angles = 180°, and tangent ⊥ radius.',
+  },
+  {
+    id: 'math_mensuration',
+    subject: 'Mathematics',
+    topic: 'Mensuration (Area & Volume)',
+    name: 'Calculate sector area, arc length, cylinder/cone curved area, and 3D volumes cleanly',
+    prerequisiteSkillId: 'math_indices_basics',
+    syllabusRef: 'WAEC-MATH-MEN-07',
+    description: 'Preserve π until the final step, distinguish radius vs diameter, and verify square vs cubic units.',
+  },
+  {
+    id: 'eng_lexis_idioms',
+    subject: 'Use of English',
+    topic: 'Lexis, Idioms & Synonyms/Antonyms',
+    name: 'Decode JAMB idiomatic expressions, contextual antonyms, and nearest-in-meaning vocabulary',
+    prerequisiteSkillId: 'eng_reading_inference',
+    syllabusRef: 'JAMB-ENG-LEX-04',
+    description: 'Read sentence contrast clues ("despite", "whereas") carefully and avoid literal word-for-word traps.',
+  },
+  {
+    id: 'eng_cloze_register',
+    subject: 'Use of English',
+    topic: 'Cloze Passage & Register',
+    name: 'Select domain-exact register words across health, finance, judiciary, and transport passages',
+    prerequisiteSkillId: 'eng_concord_singular',
+    syllabusRef: 'JAMB-ENG-REG-05',
+    description: 'Match institutional vocabulary (e.g., collateral, arraign, prognosis, tarmac) to exact Nigerian contexts.',
   },
 ];
 

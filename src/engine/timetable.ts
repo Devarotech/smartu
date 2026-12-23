@@ -173,8 +173,13 @@ export function generateWeeklyStudyTimetable(input: {
     return (aIdx === -1 ? 99 : aIdx) - (bIdx === -1 ? 99 : bIdx);
   });
 
-  const pickSkill = (idx: number): SkillRecord | null =>
-    orderedSkills.length > 0 ? orderedSkills[idx % orderedSkills.length] : null;
+  let skillCursor = 0;
+  const nextSkill = (): SkillRecord | null => {
+    if (orderedSkills.length === 0) return null;
+    const picked = orderedSkills[skillCursor % orderedSkills.length];
+    skillCursor += 1;
+    return picked;
+  };
   const pickSubject = (idx: number): string => subjects[idx % subjects.length];
 
   const now = new Date(input.nowIso);
@@ -235,7 +240,7 @@ export function generateWeeklyStudyTimetable(input: {
         paperYear: null,
       });
     } else if (i === 1 || i === 4) {
-      // Annual 2000–2026 Past Paper Sprint
+      // Syllabus-Aligned Original Practice Edition (or licensed paper if imported)
       const subj = pickSubject(i);
       const year = recentPaperYears[i % recentPaperYears.length];
       weekPlan.push({
@@ -245,17 +250,17 @@ export function generateWeeklyStudyTimetable(input: {
         dateIso,
         isToday,
         focusType: 'annual_paper',
-        focusLabel: `${year} Annual Paper`,
+        focusLabel: `Practice Edition #${year}`,
         subject: subj,
-        title: `${subj} · ${year} Annual Paper (Study + CBT Check)`,
-        rationale: `Practise full year-by-year exam phrasing and Paper 2/3 style questions for ${subj}.`,
+        title: `${subj} · Practice Edition #${year} (Study + CBT Check)`,
+        rationale: `Practise syllabus-aligned objective and Paper 2/3 style questions for ${subj}.`,
         minutes: dailyMinutes,
         actionSkillId: null,
         paperYear: year,
       });
     } else {
-      // Priority / Developing Skill Focus
-      const sk = pickSkill(i);
+      // Priority / Developing Skill Focus — strictly scoped to student's enrolled subjects in ranked order
+      const sk = nextSkill();
       const st = sk ? stateBySkill.get(sk.id) : undefined;
       const reason =
         st?.status === 'priority'
@@ -282,13 +287,16 @@ export function generateWeeklyStudyTimetable(input: {
   }
 
   const totalWeeklyMinutes = weekPlan.reduce((sum, d) => sum + d.minutes, 0);
-  const priorityCount = input.skillStates.filter((s) => s.status === 'priority').length;
+  const enrolledSkillIdSet = new Set(candidateSkills.map((s) => s.id));
+  const priorityCount = input.skillStates.filter(
+    (s) => s.status === 'priority' && enrolledSkillIdSet.has(s.skillId)
+  ).length;
 
   let readinessNote = `Balanced ${totalWeeklyMinutes}-minute week across ${subjects.length} subjects (${dailyMinutes} min/day baseline + weekend CBT mock).`;
   if (nearestUrgent) {
-    readinessNote = `${nearestUrgent.exam} is ${nearestUrgent.daysRemaining} day${nearestUrgent.daysRemaining === 1 ? '' : 's'} away — prioritising high-yield error fixes, recent annual papers, and timed CBT pacing.`;
+    readinessNote = `${nearestUrgent.exam} is ${nearestUrgent.daysRemaining} day${nearestUrgent.daysRemaining === 1 ? '' : 's'} away — prioritising high-yield error fixes, syllabus practice editions, and timed CBT pacing.`;
   } else if (priorityCount > 0) {
-    readinessNote = `${priorityCount} priority weak skill${priorityCount === 1 ? '' : 's'} placed first this week alongside 2000–2026 annual papers and spaced recall.`;
+    readinessNote = `${priorityCount} priority weak skill${priorityCount === 1 ? '' : 's'} placed first this week alongside syllabus practice editions and spaced recall.`;
   }
 
   return {

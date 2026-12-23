@@ -298,7 +298,7 @@ export const THEORY_AND_PRACTICAL_QUESTIONS: QuestionRecord[] = [
   {
     id: 'q_theory_chem_elec_1',
     subject: 'Chemistry',
-    topic: 'Organic Chemistry & Electrolysis',
+    topic: 'Electrolysis & Faraday Laws',
     skillId: 'chem_organic_electrolysis',
     exam: 'WASSCE',
     format: 'wassce_theory',
@@ -331,7 +331,7 @@ export const THEORY_AND_PRACTICAL_QUESTIONS: QuestionRecord[] = [
         code: 'M1',
         description: 'Convert Coulombs to Faradays (1930 / 96500 = 0.02 F) and multiply by 108',
         marks: 1,
-        acceptedPatterns: ['96500', '96,500', '0.02', '108'],
+        acceptedPatterns: ['96500', '96,500', '0.02', '0.02 * 108', '0.02 × 108'],
       },
       {
         code: 'A1',
@@ -349,7 +349,7 @@ export const THEORY_AND_PRACTICAL_QUESTIONS: QuestionRecord[] = [
     verifiedBy: 'Dr. F. Ibrahim (Chemistry Lead)',
     secondReviewer: 'Mrs. A. Eze',
     verifiedAt: '2026-02-20T10:00:00.000Z',
-    syllabusRef: 'WAEC-CHEM-ORG-05',
+    syllabusRef: 'WAEC-CHEM-ELEC-05',
     status: 'published',
   },
   {
@@ -565,7 +565,7 @@ export const THEORY_AND_PRACTICAL_QUESTIONS: QuestionRecord[] = [
   {
     id: 'q_theory_fmath_calc_1',
     subject: 'Further Mathematics',
-    topic: 'Calculus: Differentiation & Integration',
+    topic: 'Calculus (Differentiation & Integration)',
     skillId: 'fmath_calculus_diff_int',
     exam: 'WASSCE',
     format: 'wassce_theory',
@@ -955,7 +955,7 @@ export const THEORY_AND_PRACTICAL_QUESTIONS: QuestionRecord[] = [
   {
     id: 'q_prac_bio_food_1',
     subject: 'Biology',
-    topic: 'Human Physiology & Homeostasis',
+    topic: 'Human Systems & Reproduction',
     skillId: 'bio_human_systems',
     exam: 'WASSCE',
     format: 'practical_style',
@@ -1164,7 +1164,7 @@ export const THEORY_AND_PRACTICAL_QUESTIONS: QuestionRecord[] = [
   {
     id: 'q_prac_acct_source_1',
     subject: 'Financial Accounting',
-    topic: 'Double Entry & Trial Balance',
+    topic: 'Double-Entry Ledger & Trial Balance',
     skillId: 'acct_ledger_trial_balance',
     exam: 'WASSCE',
     format: 'practical_style',

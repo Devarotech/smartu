@@ -128,8 +128,18 @@ export const questions = pgTable('questions', {
   diagramNote: text('diagram_note').notNull().default(''),
   markingScheme: jsonb('marking_scheme').$type<MarkingCriterion[] | null>().default(null),
   twinQuestionId: text('twin_question_id'),
-  // Provenance fields (Section 2)
+  // Provenance & Honesty fields (Master Prompt Section 3 & 8)
   sourceType: text('source_type').notNull(), // 'original_exam_style' | 'licensed_past_question' | 'teacher_authored'
+  completenessStatus: text('completeness_status').notNull().default('original_practice'), // 'complete_paper' | 'partial_paper' | 'year_collection' | 'original_practice'
+  keyAuthority: text('key_authority').notNull().default('smartyou_verified_solution'), // 'official_marking_scheme' | 'publisher_key' | 'smartyou_verified_solution'
+  sourceReference: text('source_reference'),
+  candidateType: text('candidate_type').notNull().default('all'), // 'school' | 'private' | 'all'
+  examSession: text('exam_session'), // 'May/June' | 'Nov/Dec' | 'UTME'
+  conflictStatus: text('conflict_status').notNull().default('verified'), // 'verified' | 'disputed' | 'unresolved'
+  conflictNote: text('conflict_note'),
+  memoryTrick: text('memory_trick'),
+  keyTakeaway: text('key_takeaway'),
+  watchOutAction: text('watch_out_action'),
   year: integer('year'), // past questions ONLY
   paper: text('paper'), // past questions ONLY
   questionNo: integer('question_no'), // past questions ONLY
@@ -167,6 +177,8 @@ export const attempts = pgTable('attempts', {
   hintsUsed: integer('hints_used').notNull().default(0),
   helpType: text('help_type').notNull().default('worked_steps'), // 'worked_steps' | 'diagram' | 'everyday_analogy' | 'plain_english'
   isNewQuestion: boolean('is_new_question').notNull().default(true),
+  isRetry: boolean('is_retry').notNull().default(false),
+  originalAttemptId: integer('original_attempt_id'),
   attemptMode: text('attempt_mode').notNull().default('independent'), // 'independent' | 'reported_guess' | 'skip' | 'retry_after_explanation'
   sessionType: text('session_type').notNull().default('guided'), // 'diagnostic' | 'guided' | 'mock' | 'mistake_retest'
   timeSpentMs: integer('time_spent_ms').notNull().default(0),
@@ -399,4 +411,92 @@ export const parentReportShares = pgTable('parent_report_shares', {
   viewCount: integer('view_count').notNull().default(0),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
+
+export const savedQuestions = pgTable(
+  'saved_questions',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    questionId: text('question_id')
+      .references(() => questions.id, { onDelete: 'cascade' })
+      .notNull(),
+    note: text('note').notNull().default(''),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex('saved_questions_user_question_idx').on(table.userId, table.questionId)]
+);
+
+export const questionReports = pgTable('question_reports', {
+  id: serial('id').primaryKey(),
+  questionId: text('question_id')
+    .references(() => questions.id, { onDelete: 'cascade' })
+    .notNull(),
+  reportedByUserId: integer('reported_by_user_id')
+    .references(() => users.id, { onDelete: 'set null' }),
+  reporterName: text('reporter_name').notNull().default('Student'),
+  issueType: text('issue_type').notNull(), // 'conflicting_key' | 'ambiguous_wording' | 'missing_diagram' | 'obsolete_convention' | 'other'
+  details: text('details').notNull(),
+  status: text('status').notNull().default('open'), // 'open' | 'resolved' | 'dismissed'
+  resolutionNote: text('resolution_note'),
+  resolvedBy: text('resolved_by'),
+  resolvedAt: timestamp('resolved_at'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const essaySubmissions = pgTable('essay_submissions', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  promptId: text('prompt_id').notNull(),
+  essayType: text('essay_type').notNull(), // 'formal_letter' | 'informal_letter' | 'argumentative' | 'expository' | 'speech' | 'summary'
+  title: text('title').notNull(),
+  content: text('content').notNull(),
+  wordCount: integer('word_count').notNull().default(0),
+  contentScore: integer('content_score').notNull().default(0), // /10
+  organisationScore: integer('organisation_score').notNull().default(0), // /10
+  expressionScore: integer('expression_score').notNull().default(0), // /20
+  mechanicalScore: integer('mechanical_score').notNull().default(0), // /10
+  totalScore: integer('total_score').notNull().default(0), // /50
+  feedbackJson: jsonb('feedback_json')
+    .$type<{
+      gradeBand: string;
+      examinerSummary: string;
+      rubricNotes: {
+        content: string;
+        organisation: string;
+        expression: string;
+        mechanicalAccuracy: string;
+      };
+      strengths: string[];
+      mechanicalFixes: Array<{ original: string; correction: string; rule: string }>;
+      modelOpening: string;
+      nextRewriteAction: string;
+    }>()
+    .notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const weeklyChallengeEntries = pgTable(
+  'weekly_challenge_entries',
+  {
+    id: serial('id').primaryKey(),
+    weekKey: text('week_key').notNull(), // e.g. '2026-W51'
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    firstName: text('first_name').notNull(),
+    exam: text('exam').notNull().default('UTME'),
+    score: integer('score').notNull().default(0),
+    totalQuestions: integer('total_questions').notNull().default(12),
+    accuracyPct: integer('accuracy_pct').notNull().default(0),
+    durationSec: integer('duration_sec').notNull().default(0),
+    submittedAt: timestamp('submitted_at').defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex('weekly_challenge_week_user_idx').on(table.weekKey, table.userId)]
+);
+
+
 

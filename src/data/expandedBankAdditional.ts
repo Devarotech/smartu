@@ -847,18 +847,19 @@ function generateCrsBank(): QuestionRecord[] {
 function generateDeeperCoreSyllabusBank(): QuestionRecord[] {
   const out: QuestionRecord[] = [];
 
-  // 1. Organic Chemistry & Electrolysis (100 items -> chem_organic_electrolysis)
+  // 1A. Electrolysis & Faraday Laws (50 items -> chem_organic_electrolysis)
+  // 1B. Organic Chemistry: Hydrocarbons & Functional Groups (50 genuinely distinct items -> chem_organic_hydrocarbons)
   const alkanes = [
-    { n: 1, name: 'Methane', alkane: 'CH₄', alkene: '—', alcohol: 'CH₃OH (Methanol)' },
-    { n: 2, name: 'Ethane', alkane: 'C₂H₆', alkene: 'C₂H₄ (Ethene)', alcohol: 'C₂H₅OH (Ethanol)' },
-    { n: 3, name: 'Propane', alkane: 'C₃H₈', alkene: 'C₃H₆ (Propene)', alcohol: 'C₃H₇OH (Propanol)' },
-    { n: 4, name: 'Butane', alkane: 'C₄H₁₀', alkene: 'C₄H₈ (Butene)', alcohol: 'C₄H₉OH (Butanol)' },
-    { n: 5, name: 'Pentane', alkane: 'C₅H₁₂', alkene: 'C₅H₁₀ (Pentene)', alcohol: 'C₅H₁₁OH (Pentanol)' },
-    { n: 6, name: 'Hexane', alkane: 'C₆H₁₄', alkene: 'C₆H₁₂ (Hexene)', alcohol: 'C₆H₁₃OH (Hexanol)' },
-    { n: 7, name: 'Heptane', alkane: 'C₇H₁₆', alkene: 'C₇H₁₄ (Heptene)', alcohol: 'C₇H₁₅OH (Heptanol)' },
-    { n: 8, name: 'Octane', alkane: 'C₈H₁₈', alkene: 'C₈H₁₆ (Octene)', alcohol: 'C₈H₁₇OH (Octanol)' },
-    { n: 9, name: 'Nonane', alkane: 'C₉H₂₀', alkene: 'C₉H₁₈ (Nonene)', alcohol: 'C₉H₁₉OH (Nonanol)' },
-    { n: 10, name: 'Decane', alkane: 'C₁₀H₂₂', alkene: 'C₁₀H₂₀ (Decene)', alcohol: 'C₁₀H₂₁OH (Decanol)' },
+    { n: 1, name: 'Methane', alkane: 'CH₄', alkene: 'Ethene (C₂H₄)', alkyne: 'Ethyne (C₂H₂)', alcohol: 'CH₃OH (Methanol)', alcoholFormula: 'CH₃OH', acidName: 'Methanoic acid', acidFormula: 'HCOOH', molarMass: 16 },
+    { n: 2, name: 'Ethane', alkane: 'C₂H₆', alkene: 'C₂H₄ (Ethene)', alkyne: 'C₂H₂ (Ethyne)', alcohol: 'C₂H₅OH (Ethanol)', alcoholFormula: 'C₂H₅OH', acidName: 'Ethanoic acid', acidFormula: 'CH₃COOH', molarMass: 30 },
+    { n: 3, name: 'Propane', alkane: 'C₃H₈', alkene: 'C₃H₆ (Propene)', alkyne: 'C₃H₄ (Propyne)', alcohol: 'C₃H₇OH (Propanol)', alcoholFormula: 'C₃H₇OH', acidName: 'Propanoic acid', acidFormula: 'C₂H₅COOH', molarMass: 44 },
+    { n: 4, name: 'Butane', alkane: 'C₄H₁₀', alkene: 'C₄H₈ (Butene)', alkyne: 'C₄H₆ (Butyne)', alcohol: 'C₄H₉OH (Butanol)', alcoholFormula: 'C₄H₉OH', acidName: 'Butanoic acid', acidFormula: 'C₃H₇COOH', molarMass: 58 },
+    { n: 5, name: 'Pentane', alkane: 'C₅H₁₂', alkene: 'C₅H₁₀ (Pentene)', alkyne: 'C₅H₈ (Pentyne)', alcohol: 'C₅H₁₁OH (Pentanol)', alcoholFormula: 'C₅H₁₁OH', acidName: 'Pentanoic acid', acidFormula: 'C₄H₉COOH', molarMass: 72 },
+    { n: 6, name: 'Hexane', alkane: 'C₆H₁₄', alkene: 'C₆H₁₂ (Hexene)', alkyne: 'C₆H₁₀ (Hexyne)', alcohol: 'C₆H₁₃OH (Hexanol)', alcoholFormula: 'C₆H₁₃OH', acidName: 'Hexanoic acid', acidFormula: 'C₅H₁₁COOH', molarMass: 86 },
+    { n: 7, name: 'Heptane', alkane: 'C₇H₁₆', alkene: 'C₇H₁₄ (Heptene)', alkyne: 'C₇H₁₂ (Heptyne)', alcohol: 'C₇H₁₅OH (Heptanol)', alcoholFormula: 'C₇H₁₅OH', acidName: 'Heptanoic acid', acidFormula: 'C₆H₁₃COOH', molarMass: 100 },
+    { n: 8, name: 'Octane', alkane: 'C₈H₁₈', alkene: 'C₈H₁₆ (Octene)', alkyne: 'C₈H₁₄ (Octyne)', alcohol: 'C₈H₁₇OH (Octanol)', alcoholFormula: 'C₈H₁₇OH', acidName: 'Octanoic acid', acidFormula: 'C₇H₁₅COOH', molarMass: 114 },
+    { n: 9, name: 'Nonane', alkane: 'C₉H₂₀', alkene: 'C₉H₁₈ (Nonene)', alkyne: 'C₉H₁₆ (Nonyne)', alcohol: 'C₉H₁₉OH (Nonanol)', alcoholFormula: 'C₉H₁₉OH', acidName: 'Nonanoic acid', acidFormula: 'C₈H₁₇COOH', molarMass: 128 },
+    { n: 10, name: 'Decane', alkane: 'C₁₀H₂₂', alkene: 'C₁₀H₂₀ (Decene)', alkyne: 'C₁₀H₁₈ (Decyne)', alcohol: 'C₁₀H₂₁OH (Decanol)', alcoholFormula: 'C₁₀H₂₁OH', acidName: 'Decanoic acid', acidFormula: 'C₉H₁₉COOH', molarMass: 142 },
   ];
   let orgCount = 0;
   for (let i = 0; i < alkanes.length && orgCount < 100; i++) {
@@ -875,7 +876,7 @@ function generateDeeperCoreSyllabusBank(): QuestionRecord[] {
             id: `q_gen_chem_org_${orgCount}`,
             seedIndex: orgCount,
             subject: 'Chemistry',
-            topic: 'Organic Chemistry & Electrolysis',
+            topic: 'Electrolysis & Faraday Laws',
             skillId: 'chem_organic_electrolysis',
             exam: 'WASSCE',
             difficulty: 2,
@@ -891,23 +892,23 @@ function generateDeeperCoreSyllabusBank(): QuestionRecord[] {
             cue: 'Q = I × t (always check whether t is in minutes or seconds!).',
             analogy: 'Like water pumped into a tank: flow rate (Amperes) × seconds = total litres (Coulombs).',
             diagramNote: `Q = ${current}A × ${timeSec}s = ${qCoulombs} C`,
-            syllabusRef: 'WAEC-CHEM-ORG-05',
+            syllabusRef: 'WAEC-CHEM-ELEC-05',
             verifiedBy: 'Mrs. F. Bello (Chemistry Lead)',
             secondReviewer: 'Dr. E. Okoro',
           })
         );
-      } else {
+      } else if (rep === 0) {
         const hCount = 2 * al.n + 2;
         out.push(
           buildVerifiedMcq({
             id: `q_gen_chem_org_${orgCount}`,
             seedIndex: orgCount,
             subject: 'Chemistry',
-            topic: 'Organic Chemistry & Electrolysis',
-            skillId: 'chem_organic_electrolysis',
+            topic: 'Organic Chemistry: Hydrocarbons & Functional Groups',
+            skillId: 'chem_organic_hydrocarbons',
             exam: 'UTME',
             difficulty: 1,
-            stem: `Using the alkane homologous series general formula CₙH₂ₙ₊₂, what is the molecular formula of ${al.name} (n = ${al.n}, check #${rep + 1})?`,
+            stem: `Using the alkane homologous series general formula CₙH₂ₙ₊₂, what is the molecular formula of ${al.name} (n = ${al.n})?`,
             drafts: [
               { label: al.alkane, isCorrect: true, represents: `Substituted n = ${al.n} into CₙH₂ₙ₊₂ → C${al.n}H${hCount}.`, whatRight: 'Applied CₙH₂ₙ₊₂ accurately.', whereBroke: 'None — full marks.', misconceptionId: null, misconceptionLabel: null },
               { label: `C${al.n}H${2 * al.n}`, isCorrect: false, represents: 'Used the ALKENE formula (CₙH₂ₙ) instead of alkane (CₙH₂ₙ₊₂).', whatRight: `Doubled n to ${2 * al.n}.`, whereBroke: 'Saturated alkanes have +2 hydrogens: CₙH₂ₙ₊₂.', misconceptionId: 'chem_org_alkene_for_alkane', misconceptionLabel: 'Used CₙH₂ₙ (alkene) instead of CₙH₂ₙ₊₂ (alkane)' },
@@ -919,7 +920,153 @@ function generateDeeperCoreSyllabusBank(): QuestionRecord[] {
             cue: 'AlkANE (+2) → AlkENE (0) → AlkYNE (−2).',
             analogy: 'Double bonds take up two hands, leaving 2 fewer hands free to hold hydrogen atoms.',
             diagramNote: `n=${al.n} → ${al.alkane}`,
-            syllabusRef: 'WAEC-CHEM-ORG-05',
+            syllabusRef: 'WAEC-CHEM-ORG-06',
+            verifiedBy: 'Mrs. F. Bello (Chemistry Lead)',
+            secondReviewer: 'Dr. E. Okoro',
+          })
+        );
+      } else if (rep === 1) {
+        const alkeneN = al.n === 1 ? 2 : al.n;
+        const alkeneName = al.n === 1 ? 'Ethene (the first member of the alkene series)' : al.alkene.split(' ')[1]?.replace(/[()]/g, '') || `${al.name.replace('ane', 'ene')}`;
+        const alkeneFormula = `C${alkeneN}H${2 * alkeneN}`;
+        out.push(
+          buildVerifiedMcq({
+            id: `q_gen_chem_org_${orgCount}`,
+            seedIndex: orgCount,
+            subject: 'Chemistry',
+            topic: 'Organic Chemistry: Hydrocarbons & Functional Groups',
+            skillId: 'chem_organic_hydrocarbons',
+            exam: 'WASSCE',
+            difficulty: 2,
+            stem:
+              al.n === 1
+                ? 'Why does the alkene homologous series (CₙH₂ₙ) begin at n = 2 (Ethene) rather than n = 1?'
+                : `Which formula correctly represents the unsaturated alkene ${alkeneName} (n = ${alkeneN}) that decolourises reddish-brown bromine water?`,
+            drafts:
+              al.n === 1
+                ? [
+                    { label: 'A carbon–carbon double bond (C=C) requires at least two carbon atoms', isCorrect: true, represents: 'Recognised that C=C needs two carbons.', whatRight: 'Linked functional group structure to series membership.', whereBroke: 'None — full marks.', misconceptionId: null, misconceptionLabel: null },
+                    { label: 'Carbon can only form single bonds with hydrogen', isCorrect: false, represents: 'Denied carbon multiple bonding.', whatRight: 'Recalled C–H single bonds.', whereBroke: 'Carbon forms double (C=C) and triple (C≡C) bonds with other carbon atoms.', misconceptionId: 'chem_org_double_bond_rule', misconceptionLabel: 'Misunderstood carbon-carbon double bond requirement' },
+                    { label: 'CH₂ is an inert noble gas at room temperature', isCorrect: false, represents: 'Confused methylene radical with noble gases.', whatRight: 'Substituted n = 1 into CₙH₂ₙ.', whereBroke: 'CH₂ leaves carbon with only 2 bonds instead of 4 (unstable carbene).', misconceptionId: 'chem_org_tetravalency', misconceptionLabel: 'Ignored carbon tetravalency in alkenes' },
+                    { label: 'Alkenes must contain an oxygen atom', isCorrect: false, represents: 'Confused alkenes with alkanols/alkanoates.', whatRight: 'Recalled oxygenated organic series.', whereBroke: 'Alkenes are pure hydrocarbons (carbon and hydrogen only).', misconceptionId: 'chem_org_hydrocarbon_def', misconceptionLabel: 'Confused hydrocarbons with oxygen-containing functional groups' },
+                  ]
+                : [
+                    { label: alkeneFormula, isCorrect: true, represents: `Applied CₙH₂ₙ with n = ${alkeneN} → ${alkeneFormula}.`, whatRight: 'Matched unsaturated alkene formula accurately.', whereBroke: 'None — full marks.', misconceptionId: null, misconceptionLabel: null },
+                    { label: `C${alkeneN}H${2 * alkeneN + 2}`, isCorrect: false, represents: 'Used the saturated alkane formula CₙH₂ₙ₊₂.', whatRight: `Matched n = ${alkeneN}.`, whereBroke: 'Alkanes do NOT decolourise bromine water rapidly; alkenes follow CₙH₂ₙ.', misconceptionId: 'chem_org_alkane_for_alkene', misconceptionLabel: 'Used saturated alkane formula for an unsaturated alkene' },
+                    { label: `C${alkeneN}H${2 * alkeneN - 2}`, isCorrect: false, represents: 'Used the alkyne formula CₙH₂ₙ₋₂.', whatRight: 'Recognised unsaturation.', whereBroke: 'Alkenes have one double bond (CₙH₂ₙ), not a triple bond (CₙH₂ₙ₋₂).', misconceptionId: 'chem_org_alkyne_for_alkene', misconceptionLabel: 'Confused alkyne and alkene formulae' },
+                    { label: `C${alkeneN}H${2 * alkeneN + 1}OH`, isCorrect: false, represents: 'Selected the alkanol formula instead of an alkene.', whatRight: 'Recognised organic derivative.', whereBroke: 'Alkenes are hydrocarbons with no −OH group.', misconceptionId: 'chem_org_alcohol_for_alkene', misconceptionLabel: 'Confused alkanol with alkene formula' },
+                  ],
+            workedSolution:
+              al.n === 1
+                ? 'Because the defining functional group of alkenes is a C=C double bond, at least 2 carbon atoms are needed → Ethene (C₂H₄) is the first member.'
+                : `Alkenes follow CₙH₂ₙ. For n = ${alkeneN}, hydrogens = 2 × ${alkeneN} = ${2 * alkeneN} → ${alkeneFormula}.`,
+            plainEnglish: 'Alkenes have a C=C double bond (general formula CₙH₂ₙ) and rapidly decolourise bromine water.',
+            cue: 'AlkENE = C=C double bond = CₙH₂ₙ (starts at n = 2, Ethene).',
+            analogy: 'You need at least two people to hold both hands together—one carbon alone cannot make a C=C double bond.',
+            diagramNote: al.n === 1 ? 'C=C requires ≥ 2 carbons → C₂H₄' : `${alkeneName} = ${alkeneFormula} (C=C)`,
+            syllabusRef: 'WAEC-CHEM-ORG-06',
+            verifiedBy: 'Mrs. F. Bello (Chemistry Lead)',
+            secondReviewer: 'Dr. E. Okoro',
+          })
+        );
+      } else if (rep === 2) {
+        out.push(
+          buildVerifiedMcq({
+            id: `q_gen_chem_org_${orgCount}`,
+            seedIndex: orgCount,
+            subject: 'Chemistry',
+            topic: 'Organic Chemistry: Hydrocarbons & Functional Groups',
+            skillId: 'chem_organic_hydrocarbons',
+            exam: 'UTME',
+            difficulty: 2,
+            stem: `Calculate the relative molecular mass (molar mass) of the alkane ${al.name} (${al.alkane}). [C = 12, H = 1]`,
+            drafts: [
+              { label: `${al.molarMass} g/mol`, isCorrect: true, represents: `Computed 12(${al.n}) + 1(${2 * al.n + 2}) = ${al.molarMass} g/mol.`, whatRight: 'Summed carbon and hydrogen atomic masses accurately.', whereBroke: 'None — full marks.', misconceptionId: null, misconceptionLabel: null },
+              { label: `${al.molarMass - 2} g/mol`, isCorrect: false, represents: 'Computed the alkene mass (14n) instead of the alkane mass (14n + 2).', whatRight: `Computed 14 × ${al.n} = ${14 * al.n}.`, whereBroke: 'An alkane has 2n + 2 hydrogens, so molar mass = 14n + 2.', misconceptionId: 'chem_org_molar_mass_alkene', misconceptionLabel: 'Forgot +2 H mass when finding alkane molar mass' },
+              { label: `${al.molarMass + 14} g/mol`, isCorrect: false, represents: 'Used the next homologue (n + 1) by adding one extra CH₂ unit.', whatRight: 'Remembered the CH₂ step of 14 g/mol.', whereBroke: `${al.name} has n = ${al.n} carbons, giving 14(${al.n}) + 2 = ${al.molarMass} g/mol.`, misconceptionId: 'chem_org_wrong_carbon_count', misconceptionLabel: 'Counted one extra carbon in alkane molar mass' },
+              { label: `${12 * al.n + al.n} g/mol`, isCorrect: false, represents: 'Used n hydrogens instead of 2n + 2 hydrogens.', whatRight: `Multiplied carbons by 12 correctly (${12 * al.n}).`, whereBroke: `Each alkane has 2n + 2 = ${2 * al.n + 2} hydrogens.`, misconceptionId: 'chem_org_hydrogen_mass_error', misconceptionLabel: 'Miscounted hydrogen atoms in molar mass calculation' },
+            ],
+            workedSolution: `M(${al.alkane}) = (${al.n} × 12) + (${2 * al.n + 2} × 1) = ${12 * al.n} + ${2 * al.n + 2} = ${al.molarMass} g/mol.`,
+            plainEnglish: 'Every alkane CₙH₂ₙ₊₂ has molar mass 14n + 2 g/mol; consecutive members differ by 14 g/mol (one CH₂ unit).',
+            cue: 'Alkane Molar Mass shortcut: 14n + 2 (because C=12 and 2H=2 → CH₂ = 14).',
+            analogy: 'Each extra CH₂ link on a hydrocarbon chain adds exactly 14 g/mol—like adding identical 14 kg bricks to a stack.',
+            diagramNote: `M(${al.alkane}) = 14(${al.n}) + 2 = ${al.molarMass}`,
+            syllabusRef: 'WAEC-CHEM-ORG-06',
+            verifiedBy: 'Mrs. F. Bello (Chemistry Lead)',
+            secondReviewer: 'Dr. E. Okoro',
+          })
+        );
+      } else if (rep === 3) {
+        const alkyneN = al.n === 1 ? 2 : al.n;
+        const alkyneFormula = `C${alkyneN}H${2 * alkyneN - 2}`;
+        out.push(
+          buildVerifiedMcq({
+            id: `q_gen_chem_org_${orgCount}`,
+            seedIndex: orgCount,
+            subject: 'Chemistry',
+            topic: 'Organic Chemistry: Hydrocarbons & Functional Groups',
+            skillId: 'chem_organic_hydrocarbons',
+            exam: 'UTME',
+            difficulty: 2,
+            stem:
+              al.n === 1
+                ? 'What is the constant mass and formula difference between any two consecutive members of the alkane homologous series (for example, Methane CH₄ and Ethane C₂H₆)?'
+                : `What is the molecular formula of the alkyne with n = ${alkyneN} carbon atoms (${al.alkyne.split(' ')[1]?.replace(/[()]/g, '') || 'Alkyne'}), containing one C≡C triple bond?`,
+            drafts:
+              al.n === 1
+                ? [
+                    { label: '−CH₂− (relative mass difference of 14)', isCorrect: true, represents: 'Identified the defining homologous series increment −CH₂− (14).', whatRight: 'Applied C=12 + 2(1) = 14.', whereBroke: 'None — full marks.', misconceptionId: null, misconceptionLabel: null },
+                    { label: '−CH₃− (relative mass difference of 15)', isCorrect: false, represents: 'Used a methyl group instead of methylene.', whatRight: 'Checked carbon and hydrogen change.', whereBroke: 'C₂H₆ − CH₄ = CH₂ (mass 14), not CH₃.', misconceptionId: 'chem_org_homologue_diff', misconceptionLabel: 'Confused CH₂ (14) with CH₃ (15) homologous increment' },
+                    { label: '−CH₄− (relative mass difference of 16)', isCorrect: false, represents: 'Subtracted an entire methane molecule.', whatRight: 'Recognised CH₄ mass = 16.', whereBroke: 'Consecutive homologues always differ by CH₂ (14).', misconceptionId: 'chem_org_homologue_ch4', misconceptionLabel: 'Confused methane mass with homologous increment' },
+                    { label: '−C₂H₂− (relative mass difference of 26)', isCorrect: false, represents: 'Added two carbons instead of one.', whatRight: 'Calculated C₂H₂ mass accurately.', whereBroke: 'Moving up one member adds 1 carbon and 2 hydrogens (−CH₂−).', misconceptionId: 'chem_org_homologue_c2h2', misconceptionLabel: 'Added two carbons instead of CH₂ between homologues' },
+                  ]
+                : [
+                    { label: alkyneFormula, isCorrect: true, represents: `Applied alkyne formula CₙH₂ₙ₋₂ with n = ${alkyneN} → ${alkyneFormula}.`, whatRight: 'Computed 2n − 2 hydrogens accurately.', whereBroke: 'None — full marks.', misconceptionId: null, misconceptionLabel: null },
+                    { label: `C${alkyneN}H${2 * alkyneN}`, isCorrect: false, represents: 'Used the alkene formula (CₙH₂ₙ).', whatRight: `Used n = ${alkyneN}.`, whereBroke: 'Alkynes have a triple bond (C≡C) so they lose 2 more H than alkenes: CₙH₂ₙ₋₂.', misconceptionId: 'chem_org_alkene_for_alkyne', misconceptionLabel: 'Used alkene formula CₙH₂ₙ instead of alkyne CₙH₂ₙ₋₂' },
+                    { label: `C${alkyneN}H${2 * alkyneN + 2}`, isCorrect: false, represents: 'Used the saturated alkane formula.', whatRight: 'Matched carbon count.', whereBroke: 'Alkynes follow CₙH₂ₙ₋₂, not CₙH₂ₙ₊₂.', misconceptionId: 'chem_org_alkane_for_alkyne', misconceptionLabel: 'Used alkane formula instead of alkyne CₙH₂ₙ₋₂' },
+                    { label: `C${alkyneN}H${Math.max(1, 2 * alkyneN - 4)}`, isCorrect: false, represents: 'Subtracted 4 instead of 2 from 2n.', whatRight: 'Reduced hydrogen count for unsaturation.', whereBroke: `2(${alkyneN}) − 2 = ${2 * alkyneN - 2}.`, misconceptionId: 'chem_org_alkyne_h_count', misconceptionLabel: 'Subtracted 4 instead of 2 in alkyne formula' },
+                  ],
+            workedSolution:
+              al.n === 1
+                ? 'C₂H₆ − CH₄ = CH₂. Relative mass = 12 + (2 × 1) = 14.'
+                : `Alkynes follow CₙH₂ₙ₋₂. For n = ${alkyneN}, H = 2(${alkyneN}) − 2 = ${2 * alkyneN - 2} → ${alkyneFormula}.`,
+            plainEnglish:
+              al.n === 1
+                ? 'Every homologous series steps up by exactly one −CH₂− group (14 mass units) from one member to the next.'
+                : 'Alkynes contain a C≡C triple bond and always follow CₙH₂ₙ₋₂.',
+            cue: al.n === 1 ? 'Homologous step = −CH₂− = 14.' : 'AlkYNE = C≡C triple bond = CₙH₂ₙ₋₂.',
+            analogy: 'A triple bond locks up 4 carbon bonding hands instead of 2, leaving fewer hands free for hydrogen.',
+            diagramNote: al.n === 1 ? 'ΔHomologue = −CH₂− (14)' : `n=${alkyneN} alkyne → ${alkyneFormula}`,
+            syllabusRef: 'WAEC-CHEM-ORG-06',
+            verifiedBy: 'Mrs. F. Bello (Chemistry Lead)',
+            secondReviewer: 'Dr. E. Okoro',
+          })
+        );
+      } else {
+        // rep === 4: Alkanols (Alcohols, -OH functional group) & Alkanoic acids
+        const alcoholName = al.alcohol.split(' ')[1]?.replace(/[()]/g, '') || 'Alkanol';
+        out.push(
+          buildVerifiedMcq({
+            id: `q_gen_chem_org_${orgCount}`,
+            seedIndex: orgCount,
+            subject: 'Chemistry',
+            topic: 'Organic Chemistry: Hydrocarbons & Functional Groups',
+            skillId: 'chem_organic_hydrocarbons',
+            exam: 'WASSCE',
+            difficulty: 2,
+            stem: `Which molecular formula represents the primary alkanol ${alcoholName} (containing the hydroxyl functional group −OH on a ${al.n}-carbon chain)?`,
+            drafts: [
+              { label: al.alcoholFormula, isCorrect: true, represents: `Applied CₙH₂ₙ₊₁OH with n = ${al.n} → ${al.alcoholFormula}.`, whatRight: 'Replaced one H of the alkane with the −OH functional group cleanly.', whereBroke: 'None — full marks.', misconceptionId: null, misconceptionLabel: null },
+              { label: al.acidFormula, isCorrect: false, represents: `Selected the alkanoic acid (${al.acidName}) instead of the alkanol.`, whatRight: 'Identified an oxygenated organic series.', whereBroke: 'Alkanols carry −OH (CₙH₂ₙ₊₁OH), whereas alkanoic acids carry −COOH.', misconceptionId: 'chem_org_acid_for_alcohol', misconceptionLabel: 'Confused alkanoic acid (−COOH) with alkanol (−OH)' },
+              { label: al.alkane, isCorrect: false, represents: 'Selected the parent alkane with no −OH group.', whatRight: `Matched the ${al.n}-carbon backbone.`, whereBroke: 'Alkanols must include the hydroxyl group −OH.', misconceptionId: 'chem_org_alkane_for_alcohol', misconceptionLabel: 'Omitted −OH functional group in alkanol formula' },
+              { label: `C${al.n}H${2 * al.n + 2}OH`, isCorrect: false, represents: 'Kept all 2n + 2 hydrogens AND added −OH, exceeding carbon’s valency of 4.', whatRight: 'Included the −OH group.', whereBroke: 'You must REMOVE one H before attaching −OH: CₙH₂ₙ₊₁OH.', misconceptionId: 'chem_org_alcohol_valency', misconceptionLabel: 'Used CₙH₂ₙ₊₂OH instead of CₙH₂ₙ₊₁OH' },
+            ],
+            workedSolution: `Alkanols follow CₙH₂ₙ₊₁OH. Substituting n = ${al.n} gives C${al.n}H${2 * al.n + 1}OH → ${al.alcoholFormula}.`,
+            plainEnglish: 'An alkanol is formed by replacing ONE hydrogen of an alkane (CₙH₂ₙ₊₂) with −OH to give CₙH₂ₙ₊₁OH.',
+            cue: 'Alkanol = CₙH₂ₙ₊₁OH (−OH replaces 1 H, so never write 2n + 2 before OH!).',
+            analogy: 'Think of swapping one cap on a pen for a new tip—you must take off one H before snapping on −OH.',
+            diagramNote: `${alcoholName} = ${al.alcoholFormula} (−OH)`,
+            syllabusRef: 'WAEC-CHEM-ORG-06',
             verifiedBy: 'Mrs. F. Bello (Chemistry Lead)',
             secondReviewer: 'Dr. E. Okoro',
           })

@@ -46,7 +46,7 @@ export async function ensureSeeded(): Promise<void> {
 }
 
 async function runSeed(): Promise<void> {
-  // 1. Batch-upsert all 28 skills
+  // 1. Batch-upsert all skills (keeping canonical topic labels aligned)
   await db
     .insert(skills)
     .values(
@@ -60,19 +60,37 @@ async function runSeed(): Promise<void> {
         description: s.description,
       }))
     )
-    .onConflictDoNothing({ target: skills.id });
+    .onConflictDoUpdate({
+      target: skills.id,
+      set: {
+        topic: sql`excluded.topic`,
+        name: sql`excluded.name`,
+        syllabusRef: sql`excluded.syllabus_ref`,
+        description: sql`excluded.description`,
+      },
+    });
 
-  // 2. Fast-path check: sync 14,570+ verified questions when DB has fewer rows than seed bank or legacy option suffixes remain
+  // 2. Fast-path check: sync verified questions when DB has fewer rows than seed bank,
+  // legacy option suffixes remain, or legacy split topic labels need cleanup
   const [countRow] = await db
     .select({
       cnt: sql<number>`count(*)::int`,
       legacySuffixCnt: sql<number>`count(*) FILTER (WHERE options::text ~ '\\([1-9]\\)"')::int`,
+      legacyTopicCnt: sql<number>`count(*) FILTER (WHERE topic IN ('Calculus: Differentiation & Integration', 'Double Entry & Trial Balance', 'Human Physiology & Homeostasis', 'Organic Chemistry & Electrolysis'))::int`,
+      legacyCheckLabelCnt: sql<number>`count(*) FILTER (WHERE stem ~* 'check #[0-9]+')::int`,
     })
     .from(questions);
   const existingCount = Number(countRow?.cnt || 0);
   const legacySuffixCount = Number(countRow?.legacySuffixCnt || 0);
+  const legacyTopicCount = Number(countRow?.legacyTopicCnt || 0);
+  const legacyCheckLabelCount = Number(countRow?.legacyCheckLabelCnt || 0);
 
-  if (existingCount < ALL_SEED_QUESTIONS.length || legacySuffixCount > 0) {
+  if (
+    existingCount < ALL_SEED_QUESTIONS.length ||
+    legacySuffixCount > 0 ||
+    legacyTopicCount > 0 ||
+    legacyCheckLabelCount > 0
+  ) {
     const CHUNK_SIZE = 400;
     for (let i = 0; i < ALL_SEED_QUESTIONS.length; i += CHUNK_SIZE) {
       const chunk = ALL_SEED_QUESTIONS.slice(i, i + CHUNK_SIZE);
@@ -114,14 +132,20 @@ async function runSeed(): Promise<void> {
         .onConflictDoUpdate({
           target: questions.id,
           set: {
+            skillId: sql`excluded.skill_id`,
+            topic: sql`excluded.topic`,
             stem: sql`excluded.stem`,
             options: sql`excluded.options`,
             correctOption: sql`excluded.correct_option`,
             optionExplanations: sql`excluded.option_explanations`,
             workedSolution: sql`excluded.worked_solution`,
             alternativeMethods: sql`excluded.alternative_methods`,
+            plainEnglish: sql`excluded.plain_english`,
+            cue: sql`excluded.cue`,
+            analogy: sql`excluded.analogy`,
             diagramNote: sql`excluded.diagram_note`,
             markingScheme: sql`excluded.marking_scheme`,
+            syllabusRef: sql`excluded.syllabus_ref`,
           },
         });
     }
@@ -724,7 +748,30 @@ export async function listAllQuestionsAdmin(): Promise<QuestionRecord[]> {
   }
 }
 
+function extractLinkedPassage(row: typeof questions.$inferSelect): {
+  passageTitle: string | null;
+  passageText: string | null;
+} {
+  if (row.subject !== 'Use of English' && row.skillId !== 'eng_summary_comprehension') {
+    return { passageTitle: null, passageText: null };
+  }
+  const stem = row.stem || '';
+  // Match structured comprehension/summary stems: `Passage [1.2]: "..." ...` or `Read this short WASSCE passage excerpt: "..." ...`
+  const passageMatch = stem.match(
+    /(?:Passage\s*\[([^\]]+)\]|Read this short WASSCE passage excerpt):\s*[“"]([^”"]{40,})[”"]/i
+  );
+  if (passageMatch) {
+    const ref = passageMatch[1] ? `Passage ${passageMatch[1]}` : 'WASSCE Comprehension Excerpt';
+    return {
+      passageTitle: `${row.topic} · ${ref}`,
+      passageText: passageMatch[2].trim(),
+    };
+  }
+  return { passageTitle: null, passageText: null };
+}
+
 export function mapQuestionRow(row: typeof questions.$inferSelect): QuestionRecord {
+  const { passageTitle, passageText } = extractLinkedPassage(row);
   return {
     id: row.id,
     subject: row.subject,
@@ -734,6 +781,8 @@ export function mapQuestionRow(row: typeof questions.$inferSelect): QuestionReco
     format: row.format as QuestionRecord['format'],
     difficulty: row.difficulty as 1 | 2 | 3,
     stem: row.stem,
+    passageTitle,
+    passageText,
     options: row.options,
     correctOption: row.correctOption,
     optionExplanations: row.optionExplanations,
@@ -746,6 +795,22 @@ export function mapQuestionRow(row: typeof questions.$inferSelect): QuestionReco
     markingScheme: row.markingScheme,
     twinQuestionId: row.twinQuestionId,
     sourceType: row.sourceType as QuestionRecord['sourceType'],
+    completenessStatus:
+      (row.completenessStatus as QuestionRecord['completenessStatus']) ||
+      (row.sourceType === 'licensed_past_question' ? 'year_collection' : 'original_practice'),
+    keyAuthority:
+      (row.keyAuthority as QuestionRecord['keyAuthority']) ||
+      (row.sourceType === 'licensed_past_question'
+        ? 'publisher_key'
+        : 'smartyou_verified_solution'),
+    sourceReference: row.sourceReference ?? null,
+    candidateType: (row.candidateType as QuestionRecord['candidateType']) || 'all',
+    examSession: row.examSession ?? null,
+    conflictStatus: (row.conflictStatus as QuestionRecord['conflictStatus']) || 'verified',
+    conflictNote: row.conflictNote ?? null,
+    memoryTrick: row.memoryTrick ?? null,
+    keyTakeaway: row.keyTakeaway ?? null,
+    watchOutAction: row.watchOutAction ?? null,
     year: row.year,
     paper: row.paper,
     questionNo: row.questionNo,

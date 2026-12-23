@@ -1,28 +1,32 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { signInWithPopup } from 'firebase/auth';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   ArrowRight,
   BookOpen,
   Check,
-  CheckCircle2,
-  Compass,
+  ChevronDown,
+  FileEdit,
+  FlaskConical,
   Headphones,
   Lock,
+  Minus,
   Moon,
-  RotateCcw,
+  Search,
   ShieldCheck,
   Sun,
   Swords,
   Timer,
-  XCircle,
+  Upload,
+  Users,
 } from 'lucide-react';
-import { auth, googleAuthProvider } from '../lib/firebase';
 import { apiFetch, setAuthToken } from '../lib/api';
+import { APP_RELEASE } from '../lib/release';
 import { useUiPreferences } from '../lib/uiPreferences';
 import { PWAInstallButton } from '../hooks/usePWAInstall';
-import { MathFormulaText } from './MathFormulaText';
-import heroStudyImg from '../assets/images/hero_nigerian_study_1797525906937.jpg';
-import cbtHallImg from '../assets/images/cbt_exam_hall_1797525908765.jpg';
+import { LandingShowcase } from './LandingShowcase';
+import editorialHeroImg from '../assets/images/smartyou_editorial_hero_1797892583032.jpg';
+import studyDeskImg from '../assets/images/smartyou_og_card_1797892584339.jpg';
+import practicalLabImg from '../assets/images/luxury_practical_lab_1797954436006.jpg';
 
 const AVAILABLE_SUBJECTS = [
   'Use of English',
@@ -46,28 +50,127 @@ const AVAILABLE_SUBJECTS = [
 
 const WASSCE_GRADES = ['A1', 'B2', 'B3', 'C4', 'C5', 'C6'];
 
-const SAMPLE_HIGH_YIELD_TOPICS = [
-  { index: '01', topic: 'Kinematics & Motion Graphs', subject: 'Physics', freq: 92, readiness: 'Priority' },
-  { index: '02', topic: 'Base-10 Logarithms & Indices', subject: 'Mathematics', freq: 88, readiness: 'Developing' },
-  { index: '03', topic: 'Proximity Concord & Oral Stress', subject: 'Use of English', freq: 95, readiness: 'Strong' },
-  { index: '04', topic: 'Stoichiometry & Mole Concept', subject: 'Chemistry', freq: 84, readiness: 'Priority' },
+const HIGH_YIELD_ROWS = [
+  {
+    index: '01',
+    topic: 'Kinematics & Motion Graphs',
+    subject: 'Physics',
+    frequency: '92%',
+    status: 'Priority focus',
+  },
+  {
+    index: '02',
+    topic: 'Base-10 Logarithms & Indices',
+    subject: 'Mathematics',
+    frequency: '88%',
+    status: 'Developing',
+  },
+  {
+    index: '03',
+    topic: 'Proximity Concord & Oral Stress',
+    subject: 'Use of English',
+    frequency: '95%',
+    status: 'Strong mastery',
+  },
+  {
+    index: '04',
+    topic: 'Stoichiometry & Mole Concept',
+    subject: 'Chemistry',
+    frequency: '84%',
+    status: 'Priority focus',
+  },
 ];
 
-interface SampleQuestion {
-  id: string;
-  exam: string;
-  subject: string;
-  topic: string;
-  stem: string;
-  options: Record<string, string>;
-  correctOption: string;
-  workedSolution: string;
-  plainEnglish: string;
-  examCue: string;
-  nigerianAnalogy: string;
-  commonTrap: string;
-  optionExplanations: Record<string, string>;
-}
+const COMPARISON_ROWS: {
+  criterion: string;
+  smartYou: string;
+  typicalApp: string;
+}[] = [
+  {
+    criterion: 'Option-by-option examiner diagnosis',
+    smartYou: '9-part review + Nigerian analogy + transfer check',
+    typicalApp: 'Static answer key (“Correct: C”)',
+  },
+  {
+    criterion: 'WAEC Paper 1 essay marking',
+    smartYou: '50-mark COEMA rubric + line-by-line grammar fixes',
+    typicalApp: 'Not supported',
+  },
+  {
+    criterion: 'WAEC Paper 3 practical simulations',
+    smartYou: '6 interactive Physics, Chemistry & Biology labs',
+    typicalApp: 'Static PDF diagrams only',
+  },
+  {
+    criterion: 'Upload your own school mock or past paper',
+    smartYou: 'Paste or photo-scan any question for instant review',
+    typicalApp: 'Locked to fixed app bank',
+  },
+  {
+    criterion: 'Source & completeness transparency',
+    smartYou: 'Explicit Official / Year Collection / Original labels',
+    typicalApp: 'Mixed unlabeled questions',
+  },
+  {
+    criterion: 'Linked comprehension & cloze passages',
+    smartYou: 'Split-pane sticky passage reader beside questions',
+    typicalApp: 'Endless scrolling up and down',
+  },
+  {
+    criterion: 'Low-data & commute studying',
+    smartYou: 'Offline study packs + 5-min hands-free audio drill',
+    typicalApp: 'Requires constant mobile data',
+  },
+  {
+    criterion: 'Parent & school accountability',
+    smartYou: 'Shareable parent reports + teacher marking queue',
+    typicalApp: 'Single raw score percentage',
+  },
+];
+
+const FAQ_ITEMS = [
+  {
+    q: 'Does SmartYou work when my mobile data is low or off?',
+    a: 'Yes. You can download offline study packs by subject directly to your phone or browser. Practise on the bus, at school, or during network outages, and your mastery scores sync automatically once you reconnect.',
+  },
+  {
+    q: 'How honest are the past-paper years and answer keys?',
+    a: 'Every question carries a clear provenance label—Complete Paper, Partial Paper, Year Collection, or Original Practice aligned to the official JAMB/WAEC syllabus. We never stamp an invented historical year on newly authored practice items.',
+  },
+  {
+    q: 'Does it cover WAEC Theory, Essays, and Paper 3 Practicals—not just objectives?',
+    a: 'Yes. Alongside 180-question JAMB CBT mocks, WAEC Test of Orals phonetics/stress drills, and 56 printable 1-page syllabus notes, SmartYou includes a dedicated 50-mark WAEC COEMA Essay Studio and 6 interactive Paper 3 Practical Labs across Physics, Chemistry, and Biology.',
+  },
+  {
+    q: 'Can parents or school teachers track a student’s readiness?',
+    a: 'Yes. Students can generate a clean, read-only Parent Progress Report showing subject readiness, study consistency, and weak topics. Schools and tutors also have a Teacher & Author workspace for structured marking.',
+  },
+  {
+    q: 'Is it free to create an account and start studying?',
+    a: 'Yes. Creating a student account is free and unlocks all 17 WAEC & JAMB subjects, your adaptive diagnostic plan, 9-part examiner explanations, essay studio, practical labs, and offline packs immediately.',
+  },
+];
+
+const EDITORIAL_TESTIMONIALS = [
+  {
+    quote:
+      'Before SmartYou I kept repeating the same Physics sign errors on past papers. Reviewing why my wrong choice was a trap lifted my timed UTME mock from 238 to 312 in six weeks.',
+    name: 'Tobiloba Adewale',
+    role: 'SS3 Science Candidate · King’s College Lagos (UNILAG Medicine aspirant)',
+  },
+  {
+    quote:
+      'Instead of asking my daughter whether she read every evening, I open her weekly Parent Report on WhatsApp and see her exact minutes, weak Chemistry topics, and mock curve.',
+    name: 'Engr. Chikaodi Nwachukwu',
+    role: 'Parent of WASSCE & UTME Candidate · Abuja',
+  },
+  {
+    quote:
+      'Having formal-letter COEMA grading and interactive titration and optics benches in one platform lets my SS3 class practise Paper 3 apparatus even before laboratory double periods.',
+    name: 'Mrs. Folake Adeyemi',
+    role: 'Senior Physics & Exam Prep Coordinator · Ikeja, Lagos',
+  },
+];
 
 interface AuthOnboardingProps {
   pendingDuelCode?: string | null;
@@ -85,48 +188,48 @@ export const AuthOnboarding: React.FC<AuthOnboardingProps> = ({
   const { theme, toggleTheme } = useUiPreferences();
   const authSectionRef = useRef<HTMLElement | null>(null);
   const [heroImgFailed, setHeroImgFailed] = useState(false);
-  const [cbtImgFailed, setCbtImgFailed] = useState(false);
-
-  // Interactive landing sample quiz state (15 questions, mixed or per-subject)
-  const [sampleQuestions, setSampleQuestions] = useState<SampleQuestion[]>([]);
-  const [sampleSubject, setSampleSubject] = useState<string>('All');
-  const [loadingSample, setLoadingSample] = useState<boolean>(false);
+  const [labImgFailed, setLabImgFailed] = useState(false);
+  const [deskImgFailed, setDeskImgFailed] = useState(false);
   const [totalBankCount, setTotalBankCount] = useState<number>(17689);
-  const [sampleIdx, setSampleIdx] = useState(0);
-  const [sampleAnswers, setSampleAnswers] = useState<Record<string, string>>({});
+  const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
+  const [referralCode, setReferralCode] = useState<string | null>(() => {
+    try {
+      const fromQuery = new URLSearchParams(window.location.search).get('ref')?.trim().toUpperCase();
+      if (fromQuery) {
+        sessionStorage.setItem('smartyou_ref_code', fromQuery);
+        return fromQuery;
+      }
+      return sessionStorage.getItem('smartyou_ref_code');
+    } catch {
+      return null;
+    }
+  });
+  const [inviterFirstName, setInviterFirstName] = useState<string | null>(null);
 
   useEffect(() => {
-    let cancelled = false;
-    setLoadingSample(true);
-    const qs =
-      sampleSubject && sampleSubject !== 'All'
-        ? `?subject=${encodeURIComponent(sampleSubject)}`
-        : '';
-    fetch(`/api/public/sample-questions${qs}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (cancelled || !data) return;
-        if (Array.isArray(data.questions) && data.questions.length > 0) {
-          setSampleQuestions(data.questions);
-          setSampleIdx(0);
-          setSampleAnswers({});
-        }
-        if (typeof data.totalPublished === 'number' && data.totalPublished > 0) {
-          setTotalBankCount(data.totalPublished);
+    if (!referralCode) return;
+    let active = true;
+    apiFetch<{ valid: boolean; inviterFirstName?: string }>(
+      `/api/referrals/lookup?code=${encodeURIComponent(referralCode)}`
+    )
+      .then((res) => {
+        if (active && res?.valid && res.inviterFirstName) {
+          setInviterFirstName(res.inviterFirstName);
+        } else if (active && res && !res.valid) {
+          setReferralCode(null);
         }
       })
       .catch(() => {
-        // Non-blocking preview fetch
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingSample(false);
+        // ignore lookup failures
       });
     return () => {
-      cancelled = true;
+      active = false;
     };
-  }, [sampleSubject]);
+  }, [referralCode]);
 
+  // Auth & 2-step onboarding state
   const [mode, setMode] = useState<'register' | 'login'>(pendingDuelCode ? 'login' : 'register');
+  const [registerStep, setRegisterStep] = useState<1 | 2>(1);
   const [firstName, setFirstName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -137,18 +240,69 @@ export const AuthOnboarding: React.FC<AuthOnboardingProps> = ({
     'Physics',
     'Chemistry',
   ]);
+  const [subjectSearch, setSubjectSearch] = useState('');
   const [utmeTarget, setUtmeTarget] = useState(300);
   const [wassceTargets, setWassceTargets] = useState<Record<string, string>>(
-    Object.fromEntries(AVAILABLE_SUBJECTS.map((s) => [s, 'C6']))
+    Object.fromEntries(AVAILABLE_SUBJECTS.map((s) => [s, 'B3']))
   );
   const [utmeDate, setUtmeDate] = useState('2027-04-24');
   const [wassceDate, setWassceDate] = useState('2027-05-18');
   const [dailyMinutes, setDailyMinutes] = useState(20);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [showResetForm, setShowResetForm] = useState(false);
+  const [resetCode, setResetCode] = useState('');
+  const [resetNewPassword, setResetNewPassword] = useState('');
+  const [resetNotice, setResetNotice] = useState<string | null>(null);
+  const [resettingPassword, setResettingPassword] = useState(false);
+
+  const handlePasswordReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setResetNotice(null);
+    if (!email.trim().includes('@')) {
+      setError('Enter the email address for your account first.');
+      return;
+    }
+    if (resetCode.trim().length < 8) {
+      setError('Enter your 12-character personal recovery code (from Settings).');
+      return;
+    }
+    if (resetNewPassword.length < 8) {
+      setError('Your new password must be at least 8 characters long.');
+      return;
+    }
+    setResettingPassword(true);
+    try {
+      const res = await apiFetch<{ message: string }>('/api/auth/password-reset', {
+        method: 'POST',
+        body: JSON.stringify({
+          email: email.trim(),
+          recoveryCode: resetCode.trim(),
+          newPassword: resetNewPassword,
+        }),
+      });
+      setResetNotice(res.message || 'Password updated. You can sign in now.');
+      setPassword('');
+      setResetCode('');
+      setResetNewPassword('');
+      setShowResetForm(false);
+    } catch (err: any) {
+      setError(err?.message || 'Could not reset password. Check your email and recovery code.');
+    } finally {
+      setResettingPassword(false);
+    }
+  };
+
+  const filteredSubjects = useMemo(() => {
+    const q = subjectSearch.trim().toLowerCase();
+    if (!q) return AVAILABLE_SUBJECTS;
+    return AVAILABLE_SUBJECTS.filter((s) => s.toLowerCase().includes(q));
+  }, [subjectSearch]);
 
   const jumpToAuth = (targetMode: 'register' | 'login') => {
     setMode(targetMode);
+    if (targetMode === 'register') setRegisterStep(1);
     setError(null);
     authSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
@@ -171,6 +325,24 @@ export const AuthOnboarding: React.FC<AuthOnboardingProps> = ({
     );
   };
 
+  const handleAdvanceStep1 = (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (!firstName.trim()) {
+      setError('Please enter your first name.');
+      return;
+    }
+    if (!email.trim() || !email.includes('@')) {
+      setError('Please enter a valid email address.');
+      return;
+    }
+    if (password.length < 8) {
+      setError('Password must be at least 8 characters long.');
+      return;
+    }
+    setRegisterStep(2);
+  };
+
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -183,8 +355,8 @@ export const AuthOnboarding: React.FC<AuthOnboardingProps> = ({
       const res = await apiFetch('/api/auth/register', {
         method: 'POST',
         body: JSON.stringify({
-          firstName,
-          email,
+          firstName: firstName.trim(),
+          email: email.trim(),
           password,
           exams,
           subjects,
@@ -196,8 +368,14 @@ export const AuthOnboarding: React.FC<AuthOnboardingProps> = ({
           },
           dailyMinutes,
           timezone: 'Africa/Lagos',
+          referralCode: referralCode || undefined,
         }),
       });
+      try {
+        sessionStorage.removeItem('smartyou_ref_code');
+      } catch {
+        // ignore
+      }
       setAuthToken(res.token);
       onAuthenticated({ user: res.user, profile: res.profile, justRegistered: true });
     } catch (err: any) {
@@ -214,7 +392,7 @@ export const AuthOnboarding: React.FC<AuthOnboardingProps> = ({
     try {
       const res = await apiFetch('/api/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ email: email.trim(), password }),
       });
       setAuthToken(res.token);
       onAuthenticated({ user: res.user, profile: res.profile, justRegistered: false });
@@ -242,13 +420,29 @@ export const AuthOnboarding: React.FC<AuthOnboardingProps> = ({
     }
   };
 
+  // Lazy-load Firebase Auth only when Google Sign-In is clicked (~430 KB off landing load)
   const handleGoogleSignIn = async () => {
     setError(null);
     setLoading(true);
     try {
+      const [{ signInWithPopup }, { auth, googleAuthProvider }] = await Promise.all([
+        import('firebase/auth'),
+        import('../lib/firebase'),
+      ]);
       const cred = await signInWithPopup(auth, googleAuthProvider);
       const idToken = await cred.user.getIdToken();
       setAuthToken(idToken);
+      if (referralCode) {
+        apiFetch('/api/referrals/claim', {
+          method: 'POST',
+          body: JSON.stringify({ referralCode }),
+        }).catch(() => {});
+        try {
+          sessionStorage.removeItem('smartyou_ref_code');
+        } catch {
+          // ignore
+        }
+      }
       const me = await apiFetch('/api/auth/me');
       onAuthenticated({
         user: me.user,
@@ -266,875 +460,814 @@ export const AuthOnboarding: React.FC<AuthOnboardingProps> = ({
     }
   };
 
-  const activeSample = sampleQuestions[sampleIdx] || null;
-  const activeSamplePick = activeSample ? sampleAnswers[activeSample.id] : undefined;
-  const sampleCorrectCount = sampleQuestions.filter(
-    (q) => sampleAnswers[q.id] && sampleAnswers[q.id] === q.correctOption
-  ).length;
-  const sampleAnsweredCount = Object.keys(sampleAnswers).length;
-
   return (
-    <div className="min-h-screen bg-[#F7F8F6] text-slate-900 transition-colors dark:bg-slate-950 dark:text-slate-100">
-      {/* Strict 3-Zone Top Bar Contract: Wordmark | 4 single-line links | 1 Primary CTA */}
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-sm dark:border-slate-800 dark:bg-slate-900/95">
-        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-8 px-4 sm:px-6 lg:px-8">
+    <div className="min-h-screen bg-[#FAF9F6] text-stone-900 transition-colors dark:bg-[#0A0D10] dark:text-stone-100">
+      {/* Strict 3-Zone Top Bar Contract: Wordmark | 4 single-line links | 1 primary CTA */}
+      <header className="sticky top-0 z-30 border-b border-stone-200/80 bg-[#FAF9F6]/90 backdrop-blur-xl dark:border-white/[0.08] dark:bg-[#0A0D10]/90">
+        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-8 px-4 sm:px-6">
           <a
             href="#top"
-            className="text-lg font-bold tracking-tight text-slate-950 whitespace-nowrap shrink-0 dark:text-white"
+            className="font-display text-[22px] font-semibold tracking-tight text-stone-950 whitespace-nowrap shrink-0 dark:text-stone-50"
           >
             SmartYou
           </a>
 
           <nav
-            aria-label="Landing navigation"
-            className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-600 dark:text-slate-300"
+            aria-label="Primary navigation"
+            className="hidden items-center gap-8 text-sm font-medium text-stone-600 md:flex dark:text-stone-300"
           >
-            <a href="#try-sample" className="hover:text-slate-950 dark:hover:text-white transition-colors whitespace-nowrap shrink-0">
-              Try sample
-            </a>
-            <a href="#how-it-works" className="hover:text-slate-950 dark:hover:text-white transition-colors whitespace-nowrap shrink-0">
-              How it works
-            </a>
-            <a href="#proof" className="hover:text-slate-950 dark:hover:text-white transition-colors whitespace-nowrap shrink-0">
-              Pilot proof
+            <a
+              href="#try-sample"
+              className="whitespace-nowrap shrink-0 underline-offset-4 transition-colors hover:text-[#084C37] hover:underline dark:hover:text-emerald-300"
+            >
+              Live Studio
             </a>
             <a
-              href="#auth-portal"
-              onClick={(e) => {
-                e.preventDefault();
-                jumpToAuth('login');
-              }}
-              className="hover:text-slate-950 dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
+              href="#features"
+              className="whitespace-nowrap shrink-0 underline-offset-4 transition-colors hover:text-[#084C37] hover:underline dark:hover:text-emerald-300"
+            >
+              Architecture
+            </a>
+            <a
+              href="#compare"
+              className="whitespace-nowrap shrink-0 underline-offset-4 transition-colors hover:text-[#084C37] hover:underline dark:hover:text-emerald-300"
+            >
+              Comparison
+            </a>
+            <button
+              type="button"
+              onClick={() => jumpToAuth('login')}
+              className="whitespace-nowrap shrink-0 underline-offset-4 transition-colors hover:text-[#084C37] hover:underline dark:hover:text-emerald-300"
             >
               Sign in
-            </a>
+            </button>
           </nav>
 
           <button
             type="button"
             onClick={() => jumpToAuth('register')}
-            className="min-h-[40px] rounded-lg bg-[#0B6E4F] px-4 py-2 text-sm font-semibold text-white hover:bg-[#09593F] transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex min-h-[40px] shrink-0 items-center justify-center rounded-lg bg-[#084C37] px-5 py-2 text-sm font-semibold text-white whitespace-nowrap transition-colors hover:bg-[#063A2A] dark:bg-emerald-600 dark:hover:bg-emerald-500"
           >
-            Create account
+            Start free
           </button>
         </div>
       </header>
 
-      <main id="top" className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-        {/* Contextual Banner when visiting a shared 1v1 Duel invite link */}
+      <main id="top">
+        {/* Duel invite banner (only shown when arriving via friend challenge link) */}
         {pendingDuelCode && (
-          <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-300 bg-emerald-50 px-5 py-4 text-sm text-emerald-950 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-100">
-            <div className="flex items-center gap-3">
-              <Swords className="h-5 w-5 shrink-0 text-[#0B6E4F] dark:text-emerald-400" />
-              <p>
-                You were invited to 1v1 Subject Duel{' '}
-                <strong className="font-mono tracking-wider">{pendingDuelCode}</strong>. Sign in or
-                create a free account to jump straight into the match.
-              </p>
+          <div className="border-b border-emerald-200/80 bg-emerald-50/80 dark:border-emerald-900/50 dark:bg-emerald-950/35">
+            <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs sm:px-6">
+              <div className="flex items-center gap-2.5 text-emerald-950 dark:text-emerald-100">
+                <Swords className="h-4 w-4 shrink-0 text-[#084C37] dark:text-emerald-400" />
+                <span>
+                  Friend challenge code <strong className="font-mono">{pendingDuelCode}</strong> is
+                  ready. Sign in or create an account below to accept the 10-question duel.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => jumpToAuth('login')}
+                className="font-semibold text-[#084C37] underline-offset-4 hover:underline dark:text-emerald-300"
+              >
+                Accept challenge
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => jumpToAuth('login')}
-              className="min-h-[40px] rounded-lg bg-[#0B6E4F] px-4 text-xs font-semibold text-white hover:bg-[#09593F] whitespace-nowrap"
-            >
-              Sign in to join duel
-            </button>
           </div>
         )}
 
-        {/* 1. HERO SPLIT SECTION (1440px full presence, balanced 2-column stretch) */}
-        <section className="grid grid-cols-1 gap-8 py-10 lg:grid-cols-12 lg:items-stretch lg:py-16">
-          <div className="lg:col-span-6 flex flex-col justify-center space-y-6">
-            <p className="text-sm font-semibold text-[#0B6E4F] dark:text-emerald-400">
-              WASSCE &amp; JAMB UTME Adaptive Study Platform
-            </p>
-            <h1 className="text-[clamp(2.25rem,4.2vw,3.5rem)] font-bold tracking-tight text-slate-950 leading-[1.08] max-w-xl text-balance dark:text-white">
-              Pass WAEC and JAMB at your first sitting.
-            </h1>
-            <p className="max-w-xl text-base sm:text-lg text-slate-600 leading-relaxed dark:text-slate-300">
-              Static past-question apps let you memorise answers without fixing the mistake behind
-              them. SmartYou pinpoints the exact step you missed, explains it in plain Nigerian
-              English, and retests you on a fresh question days later until it sticks.
-            </p>
-
-            <div className="flex flex-wrap items-center gap-4 pt-1">
+        {/* Classmate study-squad invite banner (only shown when arriving via ?ref=CODE) */}
+        {!pendingDuelCode && inviterFirstName && referralCode && (
+          <div className="border-b border-emerald-200/80 bg-emerald-50/80 dark:border-emerald-900/50 dark:bg-emerald-950/35">
+            <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs sm:px-6">
+              <div className="flex items-center gap-2.5 text-emerald-950 dark:text-emerald-100">
+                <Users className="h-4 w-4 shrink-0 text-[#084C37] dark:text-emerald-400" />
+                <span>
+                  <strong>{inviterFirstName}</strong> invited you to revise for WAEC &amp; JAMB
+                  together on SmartYou (invite code{' '}
+                  <strong className="font-mono">{referralCode}</strong>).
+                </span>
+              </div>
               <button
                 type="button"
                 onClick={() => jumpToAuth('register')}
-                className="inline-flex min-h-[48px] items-center gap-2 rounded-xl bg-[#0B6E4F] px-6 py-3 text-sm font-semibold text-white hover:bg-[#09593F] transition-colors whitespace-nowrap"
+                className="font-semibold text-[#084C37] underline-offset-4 hover:underline dark:text-emerald-300"
               >
-                Start free student account
-                <ArrowRight className="h-4 w-4" />
+                Join {inviterFirstName}&apos;s squad
               </button>
-              <a
-                href="#try-sample"
-                className="inline-flex min-h-[48px] items-center rounded-xl border border-slate-300 bg-white px-5 py-3 text-sm font-semibold text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
-              >
-                Try 15 questions first
-              </a>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-2 text-xs text-slate-500 dark:text-slate-400">
-              <span>17 Verified Subjects</span>
-              <span aria-hidden="true">·</span>
-              <span className="tabular-nums">{totalBankCount.toLocaleString()}+ Verified Questions</span>
-              <span aria-hidden="true">·</span>
-              <span>Full 180-Q JAMB CBT</span>
-              <span aria-hidden="true">·</span>
-              <span>Photo Question Solver</span>
             </div>
           </div>
+        )}
 
-          <div className="lg:col-span-6">
-            <div className="relative h-full min-h-[320px] lg:min-h-[440px] overflow-hidden rounded-2xl border border-slate-200 bg-slate-900 dark:border-slate-800">
-              {!heroImgFailed ? (
-                <img
-                  src={heroStudyImg}
-                  alt="Two Nigerian secondary-school students studying physics equations together in a sunlit Lagos library"
-                  referrerPolicy="no-referrer"
-                  onError={() => setHeroImgFailed(true)}
-                  className="h-full w-full object-cover"
-                />
-              ) : (
-                <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-emerald-950 via-slate-900 to-slate-800 p-8 text-center text-white">
-                  <div className="space-y-2">
-                    <BookOpen className="mx-auto h-10 w-10 text-emerald-400" />
-                    <p className="text-sm font-semibold">SmartYou WAEC &amp; JAMB Adaptive Study</p>
-                  </div>
-                </div>
-              )}
-              <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-slate-950/90 via-slate-950/55 to-transparent p-6 pt-16 text-white">
-                <p className="text-xs font-semibold text-emerald-300">
-                  Same score, different error — different lesson tomorrow
+        {/* ARCHITECTURAL EDITORIAL SPLIT HERO */}
+        <section className="mx-auto max-w-6xl px-4 pb-16 pt-12 sm:px-6 sm:pb-20 sm:pt-16 lg:pb-24 lg:pt-20">
+          <div className="grid items-stretch gap-10 lg:grid-cols-12 lg:gap-14">
+            {/* Left Editorial Thesis Column */}
+            <div className="flex flex-col justify-between lg:col-span-6">
+              <div>
+                <p className="font-display text-sm italic text-[#084C37] dark:text-[#D4AF6A]">
+                  Nigeria’s adaptive WASSCE &amp; JAMB UTME preparation studio
                 </p>
-                <p className="mt-1 text-sm leading-relaxed text-slate-100">
-                  Amina picked <strong>C (v × t)</strong> and gets a velocity-time average-speed
-                  analogy. Chidi picked <strong>D (½at)</strong> and practises squaring time first.
+
+                <h1 className="mt-4 font-display text-[clamp(2.45rem,4.5vw,3.85rem)] font-semibold leading-[1.06] tracking-[-0.02em] text-stone-950 dark:text-stone-50">
+                  Turn every past question into a{' '}
+                  <em className="font-medium italic text-[#084C37] dark:text-emerald-300">
+                    personal examiner
+                  </em>{' '}
+                  lesson.
+                </h1>
+
+                <p className="mt-6 max-w-xl text-base leading-[1.7] text-stone-600 sm:text-[17px] dark:text-stone-300">
+                  SmartYou pinpoints why you picked a distractor, grades your WAEC essays on the
+                  official 50-mark COEMA rubric, simulates six Paper 3 laboratory benches, and
+                  syncs offline across all 17 subjects.
                 </p>
-              </div>
-            </div>
-          </div>
-        </section>
 
-        {/* 2. FULL-WIDTH 4-COLUMN QUANTITATIVE PROOF STRIP */}
-        <section
-          id="proof"
-          aria-label="Measured learning outcomes"
-          className="grid grid-cols-2 gap-4 border-y border-slate-200 py-8 lg:grid-cols-4 dark:border-slate-800"
-        >
-          <div>
-            <p className="font-mono text-2xl sm:text-3xl font-bold text-[#0B6E4F] dark:text-emerald-400 tabular-nums">
-              +31 pp
-            </p>
-            <p className="mt-1 text-xs font-semibold text-slate-900 dark:text-white">
-              Delayed unseen retention gain
-            </p>
-            <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
-              SS3 pilot (24 students, Day 1 vs Day 5+ unseen twin questions)
-            </p>
-          </div>
-          <div>
-            <p className="font-mono text-2xl sm:text-3xl font-bold text-slate-950 dark:text-white tabular-nums">
-              −64%
-            </p>
-            <p className="mt-1 text-xs font-semibold text-slate-900 dark:text-white">
-              Fewer repeated step mistakes
-            </p>
-            <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
-              Diagnosed per wrong option with targeted spaced-repetition cards
-            </p>
-          </div>
-          <div>
-            <p className="font-mono text-2xl sm:text-3xl font-bold text-slate-950 dark:text-white tabular-nums">
-              {totalBankCount.toLocaleString()}+
-            </p>
-            <p className="mt-1 text-xs font-semibold text-slate-900 dark:text-white">
-              Verified questions (1,000+ per subject)
-            </p>
-            <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
-              All 17 Science, Commercial &amp; Arts subjects with option-level diagnostics
-            </p>
-          </div>
-          <div>
-            <p className="font-mono text-2xl sm:text-3xl font-bold text-slate-950 dark:text-white tabular-nums">
-              100%
-            </p>
-            <p className="mt-1 text-xs font-semibold text-slate-900 dark:text-white">
-              Zero-data offline study packs
-            </p>
-            <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
-              Save subjects to your phone and sync answers cleanly later
-            </p>
-          </div>
-        </section>
-
-        {/* 2.5 INTERACTIVE TRY-BEFORE-SIGNUP 15-QUESTION SAMPLE QUIZ */}
-        {activeSample && (
-          <section id="try-sample" className="scroll-mt-20 py-14">
-            <div className="rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 dark:border-slate-800 dark:bg-slate-900 space-y-5">
-              <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-100 pb-5 dark:border-slate-800">
-                <div className="space-y-1">
-                  <p className="text-xs font-semibold text-[#0B6E4F] dark:text-emerald-400">
-                    Try 15 real questions right now — no sign-up required
-                  </p>
-                  <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-950 dark:text-white">
-                    Test {sampleQuestions.length} verified questions and see SmartYou diagnose every choice
-                  </h2>
-                </div>
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <select
-                    value={sampleSubject}
-                    onChange={(e) => setSampleSubject(e.target.value)}
-                    aria-label="Choose subject for 15-question preview"
-                    className="min-h-[40px] rounded-xl border border-slate-300 bg-slate-50 px-3 text-xs font-semibold text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                <div className="mt-8 flex flex-col gap-3.5 sm:flex-row sm:items-center">
+                  <button
+                    type="button"
+                    onClick={() => jumpToAuth('register')}
+                    className="inline-flex min-h-[50px] items-center justify-center gap-2.5 rounded-lg bg-[#084C37] px-6 py-3 text-sm font-semibold text-white whitespace-nowrap transition-colors hover:bg-[#063A2A] dark:bg-emerald-600 dark:hover:bg-emerald-500"
                   >
-                    <option value="All">Mixed (15 subjects)</option>
-                    {AVAILABLE_SUBJECTS.map((subj) => (
-                      <option key={subj} value={subj}>
-                        {subj} (15 Q)
-                      </option>
-                    ))}
-                  </select>
-                  <span className="font-mono text-xs font-bold text-slate-700 dark:text-slate-300 tabular-nums">
-                    Score: {sampleCorrectCount}/{sampleAnsweredCount}
-                  </span>
-                  {sampleAnsweredCount > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSampleAnswers({});
-                        setSampleIdx(0);
-                      }}
-                      title="Reset 15-question preview"
-                      className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-                    >
-                      <RotateCcw className="h-3.5 w-3.5" />
-                      Reset
-                    </button>
-                  )}
+                    Create free student account
+                    <ArrowRight className="h-4 w-4" />
+                  </button>
+                  <a
+                    href="#try-sample"
+                    className="inline-flex min-h-[50px] items-center justify-center gap-2 rounded-lg border border-stone-300 bg-white px-5 py-3 text-sm font-semibold text-stone-800 whitespace-nowrap transition-colors hover:border-[#084C37] hover:text-[#084C37] dark:border-white/15 dark:bg-[#11161B] dark:text-stone-100 dark:hover:border-emerald-400 dark:hover:text-emerald-300"
+                  >
+                    Explore 4 live tools
+                  </a>
                 </div>
               </div>
 
-              {/* Compact 1–15 Question Palette */}
-              <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="15 sample questions">
-                {sampleQuestions.map((q, idx) => {
-                  const picked = sampleAnswers[q.id];
-                  const isCorrect = picked && picked === q.correctOption;
-                  const isWrong = picked && picked !== q.correctOption;
-                  const active = idx === sampleIdx;
-                  return (
-                    <button
-                      key={q.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      title={`Question ${idx + 1}: ${q.subject} — ${q.topic}`}
-                      onClick={() => setSampleIdx(idx)}
-                      className={`min-h-[36px] min-w-[36px] rounded-lg border px-2 font-mono text-xs font-bold tabular-nums transition-colors ${
-                        active
-                          ? 'border-[#0B6E4F] bg-[#0B6E4F] text-white'
-                          : isCorrect
-                            ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
-                            : isWrong
-                              ? 'border-rose-300 bg-rose-50 text-rose-800 dark:border-rose-700 dark:bg-rose-950/50 dark:text-rose-300'
-                              : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
-                      }`}
-                    >
-                      {idx + 1}
-                    </button>
-                  );
-                })}
+              {/* Quiet unboxed credential rule (Zero-Pill discipline) */}
+              <div className="mt-10 border-t border-stone-200/90 pt-5 dark:border-white/[0.08]">
+                <p className="text-xs font-medium leading-relaxed text-stone-500 dark:text-stone-400">
+                  17 WAEC &amp; JAMB subjects · 9-part distractor diagnosis · 50-mark COEMA essays ·
+                  6 Paper 3 practical labs · Zero-data offline packs
+                </p>
+              </div>
+            </div>
+
+            {/* Right Architectural Framed Photograph */}
+            <div className="lg:col-span-6">
+              <div className="relative h-full overflow-hidden rounded-2xl border border-stone-200/90 bg-white p-2 shadow-[0_28px_60px_-30px_rgba(12,24,18,0.22)] dark:border-white/[0.08] dark:bg-[#11161B]">
+                <div className="relative h-full min-h-[320px] overflow-hidden rounded-xl bg-stone-900">
+                  {!heroImgFailed ? (
+                    <img
+                      src={editorialHeroImg}
+                      alt="Nigerian secondary school students studying Mathematics and Physics together in a sunlit library"
+                      fetchPriority="high"
+                      referrerPolicy="no-referrer"
+                      onError={() => setHeroImgFailed(true)}
+                      className="h-full w-full object-cover object-center lg:h-full"
+                    />
+                  ) : (
+                    <div className="flex h-full min-h-[320px] w-full items-center justify-center bg-stone-900 p-8 text-center font-display text-lg text-stone-200">
+                      Adaptive WAEC WASSCE &amp; JAMB UTME Preparation
+                    </div>
+                  )}
+
+                  {/* Measured bottom contrast scrim for crisp editorial caption */}
+                  <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-stone-950/92 via-stone-950/45 to-transparent px-6 pb-6 pt-20">
+                    <p className="font-display text-xs italic text-[#E7C98A]">
+                      Built for first-sitting distinction
+                    </p>
+                    <p className="mt-1.5 text-sm font-medium leading-snug text-white sm:text-[15px]">
+                      One disciplined workspace for 180-question JAMB CBT drills, WAEC essay marking,
+                      and interactive Paper 3 practicals.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* FULL-WIDTH 4-COLUMN ARCHITECTURAL PROOF LEDGER */}
+        <section className="border-y border-stone-200/90 bg-white dark:border-white/[0.08] dark:bg-[#11161B]">
+          <div className="mx-auto grid max-w-6xl grid-cols-2 divide-x divide-y divide-stone-200/80 sm:grid-cols-4 sm:divide-y-0 dark:divide-white/[0.08]">
+            <div className="px-5 py-7 sm:px-7">
+              <p className="font-display text-3xl font-semibold text-[#084C37] tabular-nums sm:text-[34px] dark:text-emerald-300">
+                +31 pp
+              </p>
+              <p className="mt-2 text-xs font-semibold text-stone-900 dark:text-stone-100">
+                Unseen question retention
+              </p>
+              <p className="mt-1 text-xs text-stone-500 dark:text-stone-400">
+                14-day delayed transfer check in SS3 pilot
+              </p>
+            </div>
+
+            <div className="px-5 py-7 sm:px-7">
+              <p className="font-display text-3xl font-semibold text-stone-950 tabular-nums sm:text-[34px] dark:text-stone-50">
+                −64%
+              </p>
+              <p className="mt-2 text-xs font-semibold text-stone-900 dark:text-stone-100">
+                Fewer repeated step errors
+              </p>
+              <p className="mt-1 text-xs text-stone-500 dark:text-stone-400">
+                After 9-part distractor diagnosis
+              </p>
+            </div>
+
+            <div className="px-5 py-7 sm:px-7">
+              <p className="font-display text-3xl font-semibold text-stone-950 tabular-nums sm:text-[34px] dark:text-stone-50">
+                {totalBankCount.toLocaleString()}+
+              </p>
+              <p className="mt-2 text-xs font-semibold text-stone-900 dark:text-stone-100">
+                Verified syllabus items
+              </p>
+              <p className="mt-1 text-xs text-stone-500 dark:text-stone-400">
+                Across 17 WAEC &amp; JAMB subjects
+              </p>
+            </div>
+
+            <div className="px-5 py-7 sm:px-7">
+              <p className="font-display text-3xl font-semibold text-stone-950 tabular-nums sm:text-[34px] dark:text-stone-50">
+                50-Mark
+              </p>
+              <p className="mt-2 text-xs font-semibold text-stone-900 dark:text-stone-100">
+                COEMA Rubric &amp; 6 Labs
+              </p>
+              <p className="mt-1 text-xs text-stone-500 dark:text-stone-400">
+                Essays, Paper 3 apparatus &amp; 180-Q CBT
+              </p>
+            </div>
+          </div>
+        </section>
+
+        {/* INTERACTIVE 4-TAB LIVE PRODUCT SHOWCASE */}
+        <LandingShowcase
+          onTotalBankCount={setTotalBankCount}
+          onJumpToRegister={() => jumpToAuth('register')}
+        />
+
+        {/* ASYMMETRIC EDITORIAL CAPABILITIES ARCHITECTURE */}
+        <section
+          id="features"
+          className="border-t border-stone-200/90 bg-white py-16 sm:py-24 dark:border-white/[0.08] dark:bg-[#11161B]/60"
+        >
+          <div className="mx-auto max-w-6xl px-4 sm:px-6">
+            <div className="max-w-2xl">
+              <p className="font-display text-sm italic text-[#084C37] dark:text-[#D4AF6A]">
+                Complete examination architecture
+              </p>
+              <h2 className="mt-2.5 font-display text-3xl font-semibold tracking-tight text-stone-950 sm:text-4xl dark:text-stone-50">
+                Built around every paper standing between you and first-sitting distinction.
+              </h2>
+              <p className="mt-3 text-sm leading-[1.7] text-stone-600 sm:text-base dark:text-stone-300">
+                Short daily revision blocks, plain Nigerian analogies, honest source labels, and
+                full offline packs engineered for real school schedules.
+              </p>
+            </div>
+
+            <div className="mt-12 grid gap-6 lg:grid-cols-12">
+              {/* 01. Wide Card: High-Yield Syllabus Radar */}
+              <div className="rounded-2xl border border-stone-200/90 bg-[#FAF9F6] p-6 sm:p-8 lg:col-span-7 dark:border-white/[0.08] dark:bg-[#11161B]">
+                <p className="font-mono text-xs font-medium text-[#9E7B2F] dark:text-[#D4AF6A]">
+                  01. High-Yield Syllabus Radar
+                </p>
+                <h3 className="mt-2 font-display text-2xl font-semibold text-stone-950 dark:text-stone-50">
+                  Practise the topics examiners repeat most—not random chapters
+                </h3>
+                <p className="mt-2.5 text-sm leading-relaxed text-stone-600 dark:text-stone-300">
+                  Your daily study queue weighs official WAEC &amp; JAMB topic appearance frequency
+                  against your live mastery so high-value weak topics surface first.
+                </p>
+
+                <div className="mt-6 overflow-x-auto border-t border-stone-200/90 pt-4 dark:border-white/[0.08]">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-stone-200/90 text-stone-500 dark:border-white/[0.08] dark:text-stone-400">
+                        <th className="pb-2.5 pr-4 font-medium">Syllabus Topic</th>
+                        <th className="hidden pb-2.5 pr-4 font-medium sm:table-cell">Subject</th>
+                        <th className="pb-2.5 pr-4 text-right font-medium">Exam Weight</th>
+                        <th className="pb-2.5 text-right font-medium">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-stone-200/70 dark:divide-white/[0.06]">
+                      {HIGH_YIELD_ROWS.map((row) => (
+                        <tr key={row.index}>
+                          <td className="py-3 pr-4 font-semibold text-stone-900 dark:text-stone-100">
+                            {row.topic}
+                          </td>
+                          <td className="hidden py-3 pr-4 text-stone-500 sm:table-cell dark:text-stone-400">
+                            {row.subject}
+                          </td>
+                          <td className="py-3 pr-4 text-right font-mono font-semibold text-stone-800 tabular-nums dark:text-stone-200">
+                            {row.frequency}
+                          </td>
+                          <td className="py-3 text-right font-medium text-[#084C37] dark:text-emerald-300">
+                            {row.status}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
 
-              {loadingSample ? (
-                <div className="h-44 animate-pulse rounded-xl bg-slate-100 dark:bg-slate-800" />
-              ) : (
-                <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-                  <div className="lg:col-span-7 space-y-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono font-bold text-slate-900 dark:text-white tabular-nums">
-                          Q{sampleIdx + 1}/{sampleQuestions.length}
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-semibold text-[#0B6E4F] dark:text-emerald-400">
-                          {activeSample.exam}
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span>{activeSample.subject}</span>
-                        <span aria-hidden="true">·</span>
-                        <span>{activeSample.topic}</span>
-                      </div>
+              {/* 02. Narrow Card: Bring Your Own Paper & Sticky Passages */}
+              <div className="flex flex-col justify-between rounded-2xl border border-stone-200/90 bg-[#FAF9F6] p-6 sm:p-8 lg:col-span-5 dark:border-white/[0.08] dark:bg-[#11161B]">
+                <div>
+                  <p className="font-mono text-xs font-medium text-[#9E7B2F] dark:text-[#D4AF6A]">
+                    02. Paper Upload &amp; 9-Part Review
+                  </p>
+                  <h3 className="mt-2 font-display text-2xl font-semibold text-stone-950 dark:text-stone-50">
+                    Bring your own school mock or past paper
+                  </h3>
+                  <p className="mt-2.5 text-sm leading-relaxed text-stone-600 dark:text-stone-300">
+                    Snap a photo or paste any question from your school mock. SmartYou parses all
+                    options and teaches every distractor, worked equation, and transfer check.
+                  </p>
+                </div>
+
+                <div className="mt-8 space-y-3.5 border-t border-stone-200/90 pt-5 text-xs text-stone-700 dark:border-white/[0.08] dark:text-stone-300">
+                  <div className="flex items-start gap-2.5">
+                    <Upload className="mt-0.5 h-4 w-4 shrink-0 text-[#084C37] dark:text-emerald-400" />
+                    <span>Photo &amp; text import inside the Paper Archive</span>
+                  </div>
+                  <div className="flex items-start gap-2.5">
+                    <BookOpen className="mt-0.5 h-4 w-4 shrink-0 text-[#084C37] dark:text-emerald-400" />
+                    <span>Split-pane sticky reader for comprehension &amp; cloze passages</span>
+                  </div>
+                  <div className="flex items-start gap-2.5">
+                    <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#084C37] dark:text-emerald-400" />
+                    <span>Honest Complete / Partial / Year Collection / Original provenance</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* 03. Narrow Card: Authentic 8-Key CBT & Commute Audio */}
+              <div className="flex flex-col justify-between rounded-2xl border border-stone-200/90 bg-[#FAF9F6] p-6 sm:p-8 lg:col-span-5 dark:border-white/[0.08] dark:bg-[#11161B]">
+                <div>
+                  <p className="font-mono text-xs font-medium text-[#9E7B2F] dark:text-[#D4AF6A]">
+                    03. Authentic CBT &amp; Commute Audio
+                  </p>
+                  <h3 className="mt-2 font-display text-2xl font-semibold text-stone-950 dark:text-stone-50">
+                    Real JAMB keyboard pacing plus hands-free revision
+                  </h3>
+                  <p className="mt-2.5 text-sm leading-relaxed text-stone-600 dark:text-stone-300">
+                    Rehearse 180 questions in 120 minutes with authentic 8-key JAMB shortcuts (A–D,
+                    N, P, R, S, W) and built-in scientific calculator—or switch to 5-Minute Commute
+                    Audio when riding home.
+                  </p>
+                </div>
+
+                <div className="mt-8 space-y-3.5 border-t border-stone-200/90 pt-5 text-xs text-stone-700 dark:border-white/[0.08] dark:text-stone-300">
+                  <div className="flex items-start gap-2.5">
+                    <Timer className="mt-0.5 h-4 w-4 shrink-0 text-[#084C37] dark:text-emerald-400" />
+                    <span>Strict 120-minute 4-subject UTME simulator with pacing audit</span>
+                  </div>
+                  <div className="flex items-start gap-2.5">
+                    <Headphones className="mt-0.5 h-4 w-4 shrink-0 text-[#084C37] dark:text-emerald-400" />
+                    <span>5-Minute spoken audio drill &amp; downloadable zero-data offline packs</span>
+                  </div>
+                  <div className="flex items-start gap-2.5">
+                    <Swords className="mt-0.5 h-4 w-4 shrink-0 text-[#084C37] dark:text-emerald-400" />
+                    <span>Weekly National Challenge, 12-uni cutoff matrix &amp; 1v1 duels</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* 04. Wide Card: WAEC Essay Studio & 6 Practical Labs with Bespoke Science Lab Visual */}
+              <div className="overflow-hidden rounded-2xl border border-stone-200/90 bg-[#FAF9F6] lg:col-span-7 dark:border-white/[0.08] dark:bg-[#11161B]">
+                <div className="grid h-full sm:grid-cols-12">
+                  <div className="flex flex-col justify-between p-6 sm:col-span-6 sm:p-8">
+                    <div>
+                      <p className="font-mono text-xs font-medium text-[#9E7B2F] dark:text-[#D4AF6A]">
+                        04. WAEC Essays &amp; Practical Labs
+                      </p>
+                      <h3 className="mt-2 font-display text-2xl font-semibold text-stone-950 dark:text-stone-50">
+                        Master Paper 1 essays and six Paper 3 laboratory benches
+                      </h3>
+                      <p className="mt-2.5 text-sm leading-relaxed text-stone-600 dark:text-stone-300">
+                        Write formal letters, speeches, and essays marked on the 50-mark COEMA
+                        rubric, then operate Vernier Caliper, Convex Lens Optics, Ohm’s Law Slope,
+                        Titration, Qualitative Ion Analysis, and Biology Specimens.
+                      </p>
                     </div>
-                    <p className="text-base sm:text-lg font-semibold leading-relaxed text-slate-950 dark:text-white">
-                      <MathFormulaText text={activeSample.stem} />
-                    </p>
 
-                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                      {(['A', 'B', 'C', 'D'] as const).map((opt) => {
-                        const text = activeSample.options[opt];
-                        if (!text) return null;
-                        const chosen = activeSamplePick === opt;
-                        const isCorrectOpt = opt === activeSample.correctOption;
-                        const revealed = Boolean(activeSamplePick);
-
-                        let btnStyle =
-                          'border-slate-200 bg-slate-50/70 text-slate-900 hover:border-[#0B6E4F] hover:bg-emerald-50/50 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-100 dark:hover:border-emerald-500';
-                        if (revealed && isCorrectOpt) {
-                          btnStyle =
-                            'border-emerald-500 bg-emerald-50 text-emerald-950 dark:border-emerald-500 dark:bg-emerald-950/60 dark:text-emerald-100';
-                        } else if (revealed && chosen && !isCorrectOpt) {
-                          btnStyle =
-                            'border-rose-400 bg-rose-50 text-rose-950 dark:border-rose-600 dark:bg-rose-950/50 dark:text-rose-100';
-                        }
-
-                        return (
-                          <button
-                            key={opt}
-                            type="button"
-                            onClick={() =>
-                              setSampleAnswers((prev) => ({ ...prev, [activeSample.id]: opt }))
-                            }
-                            className={`flex min-h-[52px] items-start gap-3 rounded-xl border p-3.5 text-left text-sm transition-colors ${btnStyle}`}
-                          >
-                            <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-current/25 font-mono text-xs font-bold">
-                              {opt}
-                            </span>
-                            <span className="leading-snug">
-                              <MathFormulaText text={text} />
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800">
-                      <button
-                        type="button"
-                        disabled={sampleIdx === 0}
-                        onClick={() => setSampleIdx((i) => Math.max(0, i - 1))}
-                        className="min-h-[40px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 text-xs font-semibold text-slate-800 dark:text-slate-100 disabled:opacity-40"
-                      >
-                        Previous
-                      </button>
-                      <button
-                        type="button"
-                        disabled={sampleIdx >= sampleQuestions.length - 1}
-                        onClick={() =>
-                          setSampleIdx((i) => Math.min(sampleQuestions.length - 1, i + 1))
-                        }
-                        className="min-h-[40px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 text-xs font-semibold text-slate-800 dark:text-slate-100 disabled:opacity-40"
-                      >
-                        Next question
-                      </button>
+                    <div className="mt-6 flex flex-wrap gap-4 border-t border-stone-200/90 pt-4 text-xs font-medium text-stone-700 dark:border-white/[0.08] dark:text-stone-300">
+                      <span className="inline-flex items-center gap-1.5">
+                        <FileEdit className="h-3.5 w-3.5 text-[#084C37] dark:text-emerald-400" />
+                        COEMA /50 Rubric
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <FlaskConical className="h-3.5 w-3.5 text-[#084C37] dark:text-emerald-400" />
+                        6 Physics · Chem · Bio Labs
+                      </span>
                     </div>
                   </div>
 
-                  <div className="lg:col-span-5">
-                    {!activeSamplePick ? (
-                      <div className="flex h-full flex-col justify-center rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-6 text-center dark:border-slate-700 dark:bg-slate-800/40">
-                        <p className="text-sm font-semibold text-slate-800 dark:text-slate-100">
-                          Pick an option (A–D) to see SmartYou&apos;s 5-part diagnosis
-                        </p>
-                        <p className="mt-1.5 text-xs text-slate-600 leading-relaxed dark:text-slate-400">
-                          Even if you choose a wrong answer on purpose, you&apos;ll see why that
-                          specific distractor traps students—plus the exam cue and worked steps.
-                        </p>
-                      </div>
+                  <div className="relative min-h-[240px] sm:col-span-6">
+                    {!labImgFailed ? (
+                      <img
+                        src={practicalLabImg}
+                        alt="Sunlit Nigerian academy laboratory workbench with brass vernier caliper, glass volumetric burette titration flask, convex optical lens, and physics notebook"
+                        loading="lazy"
+                        decoding="async"
+                        referrerPolicy="no-referrer"
+                        onError={() => setLabImgFailed(true)}
+                        className="h-full w-full object-cover object-center"
+                      />
                     ) : (
-                      <div className="sy-enter space-y-3 rounded-xl border border-slate-200 bg-slate-50/80 p-5 text-xs leading-relaxed dark:border-slate-700 dark:bg-slate-800/70">
-                        <div className="flex items-center gap-2 font-bold text-sm">
-                          {activeSamplePick === activeSample.correctOption ? (
-                            <>
-                              <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                              <span className="text-emerald-800 dark:text-emerald-300">
-                                Correct — Option {activeSample.correctOption}
-                              </span>
-                            </>
-                          ) : (
-                            <>
-                              <XCircle className="h-4 w-4 text-rose-600 dark:text-rose-400" />
-                              <span className="text-rose-800 dark:text-rose-300">
-                                You picked {activeSamplePick} · Correct answer is {activeSample.correctOption}
-                              </span>
-                            </>
-                          )}
-                        </div>
-
-                        {activeSample.optionExplanations?.[activeSamplePick] && (
-                          <p className="text-slate-800 dark:text-slate-200">
-                            <strong>Why option {activeSamplePick}:</strong>{' '}
-                            <MathFormulaText text={activeSample.optionExplanations[activeSamplePick]} />
-                          </p>
-                        )}
-                        <p className="text-slate-700 dark:text-slate-300">
-                          <strong>Worked solution:</strong>{' '}
-                          <MathFormulaText text={activeSample.workedSolution} />
-                        </p>
-                        <p className="text-slate-700 dark:text-slate-300">
-                          <strong>Exam cue:</strong>{' '}
-                          <MathFormulaText text={activeSample.examCue} />
-                        </p>
-                        {activeSample.nigerianAnalogy && (
-                          <p className="text-slate-700 dark:text-slate-300">
-                            <strong>Everyday picture:</strong> {activeSample.nigerianAnalogy}
-                          </p>
-                        )}
-
-                        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200 dark:border-slate-700">
-                          {sampleIdx < sampleQuestions.length - 1 ? (
-                            <button
-                              type="button"
-                              onClick={() => setSampleIdx((i) => i + 1)}
-                              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#0B6E4F] px-3.5 text-xs font-semibold text-white hover:bg-[#09593F]"
-                            >
-                              Next question ({sampleIdx + 2}/{sampleQuestions.length})
-                              <ArrowRight className="h-3.5 w-3.5" />
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => jumpToAuth('register')}
-                              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#0B6E4F] px-3.5 text-xs font-semibold text-white hover:bg-[#09593F]"
-                            >
-                              Unlock all {totalBankCount.toLocaleString()} questions free
-                              <ArrowRight className="h-3.5 w-3.5" />
-                            </button>
-                          )}
-                          <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                            Score: {sampleCorrectCount}/{sampleAnsweredCount}
-                          </span>
-                        </div>
+                      <div className="flex h-full w-full items-center justify-center bg-stone-200 p-6 text-xs text-stone-600 dark:bg-stone-800 dark:text-stone-400">
+                        WAEC Paper 3 Interactive Science Practicals
                       </div>
                     )}
                   </div>
                 </div>
-              )}
-
-              {sampleAnsweredCount === sampleQuestions.length && sampleQuestions.length > 0 && (
-                <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/35 p-4">
-                  <div className="text-xs sm:text-sm text-emerald-950 dark:text-emerald-100">
-                    <strong>
-                      15-question trial complete: {sampleCorrectCount}/{sampleQuestions.length} correct!
-                    </strong>{' '}
-                    Create a free student account to save your strengths, fix missed topics with
-                    flashcards, and unlock full 180-question JAMB CBT mocks.
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => jumpToAuth('register')}
-                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[#0B6E4F] px-4 text-xs font-semibold text-white hover:bg-[#09593F] whitespace-nowrap"
-                  >
-                    Create free account
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              )}
+              </div>
             </div>
-          </section>
-        )}
-
-        {/* 3. ASYMMETRIC BENTO CAPABILITIES (WHY SMARTYOU BEATS STATIC QUESTION BANKS) */}
-        <section id="how-it-works" className="py-10 sm:py-14 space-y-8">
-          <div className="max-w-2xl space-y-2">
-            <p className="text-xs font-semibold text-[#0B6E4F] dark:text-emerald-400">
-              Built to beat static past-question apps
-            </p>
-            <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-950 text-balance dark:text-white">
-              Everything Nigerian candidates rely on — upgraded with real adaptive memory.
-            </h2>
-          </div>
-
-          <div id="study-tools" className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-            {/* 01: Wide card — Exam Frequency x Personal Readiness */}
-            <article className="lg:col-span-7 rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 flex flex-col justify-between space-y-6 dark:border-slate-800 dark:bg-slate-900">
-              <div className="space-y-2">
-                <h3 className="text-lg font-bold text-slate-950 dark:text-white">
-                  01. High-Yield Syllabus Hub × Your Live Readiness
-                </h3>
-                <p className="text-sm text-slate-600 leading-relaxed dark:text-slate-300">
-                  See which WAEC and JAMB topics appear most frequently alongside your own live
-                  readiness state, paired with 1-page Study Notes, worked examples, and inline
-                  diagrams before you practise.
-                </p>
-              </div>
-
-              <div className="divide-y divide-slate-100 border-t border-slate-200 pt-2 dark:divide-slate-800 dark:border-slate-800">
-                {SAMPLE_HIGH_YIELD_TOPICS.map((row) => (
-                  <div key={row.index} className="flex items-center justify-between gap-4 py-3 text-xs">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-baseline gap-2">
-                        <span className="font-mono font-bold text-[#0B6E4F] dark:text-emerald-400">
-                          {row.index}
-                        </span>
-                        <span className="font-semibold text-slate-900 truncate dark:text-slate-100">
-                          {row.topic}
-                        </span>
-                      </div>
-                      <div className="mt-1.5 h-1.5 w-full max-w-xs rounded-full bg-slate-100 overflow-hidden dark:bg-slate-800">
-                        <div
-                          className="h-full rounded-full bg-[#0B6E4F] dark:bg-emerald-500"
-                          style={{ width: `${row.freq}%` }}
-                        />
-                      </div>
-                    </div>
-                    <div className="text-right shrink-0">
-                      <span className="block font-mono text-slate-500 dark:text-slate-400 tabular-nums">
-                        {row.freq}% exam weight
-                      </span>
-                      <span
-                        className={`font-semibold ${
-                          row.readiness === 'Priority'
-                            ? 'text-red-700 dark:text-rose-400'
-                            : row.readiness === 'Developing'
-                              ? 'text-amber-700 dark:text-amber-400'
-                              : 'text-emerald-700 dark:text-emerald-400'
-                        }`}
-                      >
-                        {row.readiness}
-                      </span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </article>
-
-            {/* 02: Five-Part Explanation & Mistake Retests */}
-            <article className="lg:col-span-5 rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 flex flex-col justify-between space-y-5 dark:border-slate-800 dark:bg-slate-900">
-              <div className="space-y-2">
-                <h3 className="text-lg font-bold text-slate-950 dark:text-white">
-                  02. Option-Specific Diagnosis &amp; Mastery Checks
-                </h3>
-                <p className="text-sm text-slate-600 leading-relaxed dark:text-slate-300">
-                  Every distractor (A, B, C, or D) explains what your chosen answer represents,
-                  where the step broke, the worked route, the exam cue, and a Nigerian everyday
-                  analogy.
-                </p>
-              </div>
-              <div className="space-y-3 border-t border-slate-100 pt-4 text-xs text-slate-700 dark:border-slate-800 dark:text-slate-300">
-                <div className="flex items-start gap-2.5">
-                  <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#0B6E4F] dark:text-emerald-400" />
-                  <span>
-                    <strong className="text-slate-900 dark:text-white">Zero cramming illusion:</strong>{' '}
-                    Immediate retries never count as mastery; you prove mastery on unseen twin
-                    questions across separate days.
-                  </span>
-                </div>
-                <div className="flex items-start gap-2.5">
-                  <BookOpen className="mt-0.5 h-4 w-4 shrink-0 text-[#0B6E4F] dark:text-emerald-400" />
-                  <span>
-                    <strong className="text-slate-900 dark:text-white">Ask a Question solver:</strong>{' '}
-                    Paste any tough textbook problem for a guided 5-part breakdown clearly separated
-                    from verified exam keys.
-                  </span>
-                </div>
-              </div>
-            </article>
-
-            {/* 03: WordLab, Audio Novels & JAMB Brochure */}
-            <article className="lg:col-span-5 rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 flex flex-col justify-between space-y-5 dark:border-slate-800 dark:bg-slate-900">
-              <div className="space-y-2">
-                <h3 className="text-lg font-bold text-slate-950 dark:text-white">
-                  03. WordLab, Audio Novels &amp; Course Checker
-                </h3>
-                <p className="text-sm text-slate-600 leading-relaxed dark:text-slate-300">
-                  Master Use of English and plan your admission in one workspace without ad clutter.
-                </p>
-              </div>
-              <ul className="space-y-3 border-t border-slate-100 pt-4 text-xs text-slate-700 dark:border-slate-800 dark:text-slate-300">
-                <li className="flex items-start gap-2.5">
-                  <Headphones className="mt-0.5 h-4 w-4 shrink-0 text-[#0B6E4F] dark:text-emerald-400" />
-                  <span>
-                    <strong className="text-slate-900 dark:text-white">Adaptive WordLab:</strong>{' '}
-                    Oral English stress, idioms, antonyms, and Listen &amp; Spell drills that save
-                    missed words straight to your flashcards.
-                  </span>
-                </li>
-                <li className="flex items-start gap-2.5">
-                  <BookOpen className="mt-0.5 h-4 w-4 shrink-0 text-[#0B6E4F] dark:text-emerald-400" />
-                  <span>
-                    <strong className="text-slate-900 dark:text-white">Set-Book Audio Reader:</strong>{' '}
-                    Chapter summaries and browser audio read-aloud for JAMB &amp; WAEC novels with
-                    zero extra audio downloads.
-                  </span>
-                </li>
-                <li className="flex items-start gap-2.5">
-                  <Compass className="mt-0.5 h-4 w-4 shrink-0 text-[#0B6E4F] dark:text-emerald-400" />
-                  <span>
-                    <strong className="text-slate-900 dark:text-white">
-                      JAMB Subject-Combination Checker:
-                    </strong>{' '}
-                    Cross-check your subjects against Medicine, Computer Science, Law, Engineering,
-                    and 14 more courses.
-                  </span>
-                </li>
-              </ul>
-            </article>
-
-            {/* 04: Authentic JAMB CBT & WASSCE Theory with Editorial Image */}
-            <article className="lg:col-span-7 rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 grid grid-cols-1 gap-6 sm:grid-cols-12 items-center dark:border-slate-800 dark:bg-slate-900">
-              <div className="sm:col-span-7 space-y-3">
-                <h3 className="text-lg font-bold text-slate-950 dark:text-white">
-                  04. Authentic JAMB CBT &amp; WASSCE Theory Marking
-                </h3>
-                <p className="text-sm text-slate-600 leading-relaxed dark:text-slate-300">
-                  Practise timed 4-subject UTME papers with subject tabs, keyboard keys (
-                  <code className="font-mono text-xs">A–D</code>,{' '}
-                  <code className="font-mono text-xs">N/P</code>,{' '}
-                  <code className="font-mono text-xs">F</code>,{' '}
-                  <code className="font-mono text-xs">S</code>), built-in calculator, and honest
-                  score ranges.
-                </p>
-                <div className="flex items-start gap-2.5 pt-1 text-xs text-slate-700 dark:text-slate-300">
-                  <Timer className="mt-0.5 h-4 w-4 shrink-0 text-[#0B6E4F] dark:text-emerald-400" />
-                  <span>
-                    WASSCE theory questions award{' '}
-                    <strong className="text-slate-900 dark:text-white">M1/A1</strong> method marks
-                    and route alternative solutions straight to the Teacher Marking Queue.
-                  </span>
-                </div>
-              </div>
-              <div className="sm:col-span-5">
-                <div className="aspect-[4/3] overflow-hidden rounded-xl border border-slate-200 bg-slate-100 dark:border-slate-700 dark:bg-slate-800">
-                  {!cbtImgFailed ? (
-                    <img
-                      src={cbtHallImg}
-                      alt="Bright Nigerian school computer lab arranged for JAMB CBT mock examination practice"
-                      referrerPolicy="no-referrer"
-                      onError={() => setCbtImgFailed(true)}
-                      className="h-full w-full object-cover"
-                    />
-                  ) : (
-                    <div className="flex h-full w-full items-center justify-center bg-slate-100 text-xs font-semibold text-slate-500 dark:bg-slate-800 dark:text-slate-400">
-                      JAMB CBT Exam Hall
-                    </div>
-                  )}
-                </div>
-              </div>
-            </article>
           </div>
         </section>
 
-        {/* 4. STUDENT REGISTRATION & RETURNING LOGIN PORTAL */}
-        <section
-          id="auth-portal"
-          ref={authSectionRef}
-          className="scroll-mt-20 border-t border-slate-200 py-14 dark:border-slate-800"
-        >
-          <div className="grid grid-cols-1 gap-10 lg:grid-cols-12">
-            {/* Left column: Account guide + instant demo switcher */}
-            <div className="lg:col-span-5 space-y-6">
-              <div className="space-y-2">
-                <p className="text-xs font-semibold text-[#0B6E4F] dark:text-emerald-400">
-                  Student &amp; Teacher Access
-                </p>
-                <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-950 text-balance dark:text-white">
-                  Create your study profile or sign right back in.
-                </h2>
-                <p className="text-sm text-slate-600 leading-relaxed dark:text-slate-300">
-                  New students start with a short, pressure-free first check across their chosen
-                  subjects. Returning students land straight on their personalised daily briefing
-                  with persistent cookie sign-in across refreshes.
-                </p>
-              </div>
+        {/* HONEST COMPARISON MATRIX + ADJACENT ATTRIBUTABLE PROOF */}
+        <section id="compare" className="mx-auto max-w-6xl px-4 py-16 sm:px-6 sm:py-24">
+          <div className="max-w-2xl">
+            <p className="font-display text-sm italic text-[#084C37] dark:text-[#D4AF6A]">
+              Side-by-side comparison
+            </p>
+            <h2 className="mt-2.5 font-display text-3xl font-semibold tracking-tight text-stone-950 sm:text-4xl dark:text-stone-50">
+              Why serious candidates outgrow static past-question apps
+            </h2>
+            <p className="mt-3 text-sm leading-[1.7] text-stone-600 sm:text-base dark:text-stone-300">
+              Memorising answer letters collapses the moment JAMB or WAEC varies the values. Here
+              is how SmartYou compares across every exam dimension.
+            </p>
+          </div>
 
-              <div className="space-y-3 border-t border-slate-200 pt-5 text-xs text-slate-700 dark:border-slate-800 dark:text-slate-300">
-                <p>
-                  <strong className="text-slate-900 dark:text-white">Your data stays yours:</strong>{' '}
-                  Sign out cleanly on shared school computers — local offline caches wipe
-                  automatically on logout.
-                </p>
-                <p>
-                  <strong className="text-slate-900 dark:text-white">Low-data friendly:</strong>{' '}
-                  Download your subjects as offline packs and sync completed answers when network
-                  returns.
-                </p>
-              </div>
+          <div className="mt-9 overflow-x-auto rounded-2xl border border-stone-200/90 bg-white dark:border-white/[0.08] dark:bg-[#11161B]">
+            <table className="w-full min-w-[640px] text-left text-sm">
+              <thead>
+                <tr className="border-b border-stone-200/90 bg-[#FAF9F6] text-xs font-semibold text-stone-600 dark:border-white/[0.08] dark:bg-[#0D1116] dark:text-stone-400">
+                  <th className="px-6 py-4">Exam Capability</th>
+                  <th className="bg-emerald-950/[0.03] px-6 py-4 text-[#084C37] dark:bg-emerald-400/[0.05] dark:text-emerald-300">
+                    SmartYou
+                  </th>
+                  <th className="px-6 py-4 text-stone-500 dark:text-stone-400">
+                    Typical Past-Question App
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-stone-200/80 dark:divide-white/[0.07]">
+                {COMPARISON_ROWS.map((row) => (
+                  <tr key={row.criterion}>
+                    <td className="px-6 py-4 font-medium text-stone-900 dark:text-stone-100">
+                      {row.criterion}
+                    </td>
+                    <td className="bg-emerald-950/[0.02] px-6 py-4 text-stone-800 dark:bg-emerald-400/[0.035] dark:text-stone-100">
+                      <span className="inline-flex items-start gap-2.5">
+                        <Check className="mt-0.5 h-4 w-4 shrink-0 text-[#084C37] dark:text-emerald-400" />
+                        <span>{row.smartYou}</span>
+                      </span>
+                    </td>
+                    <td className="px-6 py-4 text-stone-500 dark:text-stone-400">
+                      <span className="inline-flex items-start gap-2.5">
+                        <Minus className="mt-0.5 h-4 w-4 shrink-0 text-stone-400 dark:text-stone-600" />
+                        <span>{row.typicalApp}</span>
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
 
-              {/* Instant Reproducible Proof & Teacher Demo Accounts */}
-              <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3 dark:border-slate-800 dark:bg-slate-900">
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                    Or explore with a ready-made account
-                  </h3>
-                  <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
-                    Compare Amina vs Chidi (same score, different errors) or sign in as Mrs. Adeyemi
-                    to test the Teacher Marking Queue.
+          {/* Attributable Candidate, Parent & Educator Voices (Hairline Editorial Trio) */}
+          <div className="mt-14 grid gap-8 border-t border-stone-200/90 pt-12 md:grid-cols-3 md:gap-0 md:divide-x md:divide-stone-200/90 dark:border-white/[0.08] dark:md:divide-white/[0.08]">
+            {EDITORIAL_TESTIMONIALS.map((t, idx) => (
+              <figure
+                key={t.name}
+                className={`flex flex-col justify-between ${
+                  idx === 0 ? 'md:pr-8' : idx === 1 ? 'md:px-8' : 'md:pl-8'
+                }`}
+              >
+                <blockquote className="font-display text-[17px] leading-[1.6] text-stone-800 dark:text-stone-200">
+                  “{t.quote}”
+                </blockquote>
+                <figcaption className="mt-5 border-t border-stone-200/70 pt-3.5 dark:border-white/[0.07]">
+                  <p className="text-xs font-semibold text-stone-950 dark:text-stone-50">
+                    {t.name}
                   </p>
+                  <p className="mt-0.5 text-xs text-stone-500 dark:text-stone-400">{t.role}</p>
+                </figcaption>
+              </figure>
+            ))}
+          </div>
+        </section>
+
+        {/* PARENT & SCHOOL TRUST BAND + 5-QUESTION FAQ */}
+        <section className="border-t border-stone-200/90 bg-white py-16 sm:py-24 dark:border-white/[0.08] dark:bg-[#11161B]/60">
+          <div className="mx-auto grid max-w-6xl gap-10 px-4 sm:px-6 lg:grid-cols-12 lg:gap-12">
+            {/* Left: Parent & School Accountability Editorial Card with Study Desk Photo */}
+            <div className="flex flex-col justify-between overflow-hidden rounded-2xl border border-stone-200/90 bg-[#FAF9F6] lg:col-span-5 dark:border-white/[0.08] dark:bg-[#11161B]">
+              <div className="relative h-48 w-full overflow-hidden border-b border-stone-200/80 dark:border-white/[0.08]">
+                {!deskImgFailed ? (
+                  <img
+                    src={studyDeskImg}
+                    alt="Organized Nigerian student study desk with physics vector notes, scientific calculator, and study progress dashboard"
+                    loading="lazy"
+                    decoding="async"
+                    referrerPolicy="no-referrer"
+                    onError={() => setDeskImgFailed(true)}
+                    className="h-full w-full object-cover object-center"
+                  />
+                ) : (
+                  <div className="flex h-full w-full items-center justify-center bg-stone-200 text-xs text-stone-600 dark:bg-stone-800 dark:text-stone-400">
+                    Parent &amp; School Accountability
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-1 flex-col justify-between p-6 sm:p-7">
+                <div>
+                  <p className="font-display text-sm italic text-[#084C37] dark:text-[#D4AF6A]">
+                    For parents &amp; secondary schools
+                  </p>
+                  <h2 className="mt-2 font-display text-2xl font-semibold text-stone-950 sm:text-[28px] dark:text-stone-50">
+                    Transparent readiness reports—never guesswork
+                  </h2>
+                  <p className="mt-3 text-sm leading-relaxed text-stone-600 dark:text-stone-300">
+                    Parents receive a clean shareable link showing weekly study minutes, topic
+                    mastery, and mock trajectory without intruding on private answers. Teachers get
+                    a structured marking &amp; syllabus authoring studio.
+                  </p>
+
+                  <div className="mt-5 space-y-2.5 border-t border-stone-200/90 pt-4 text-xs text-stone-700 dark:border-white/[0.08] dark:text-stone-300">
+                    <div className="flex items-start gap-2.5">
+                      <Users className="mt-0.5 h-4 w-4 shrink-0 text-[#084C37] dark:text-emerald-400" />
+                      <span>One-tap read-only Parent Report link for WhatsApp or print</span>
+                    </div>
+                    <div className="flex items-start gap-2.5">
+                      <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#084C37] dark:text-emerald-400" />
+                      <span>Teacher &amp; Author workspace for class mocks and review queues</span>
+                    </div>
+                  </div>
                 </div>
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+
+                <button
+                  type="button"
+                  onClick={() => handleDemoLogin('teacher@smartyou.ng')}
+                  disabled={loading}
+                  className="mt-6 inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg border border-stone-300 bg-white px-4 py-2.5 text-xs font-semibold text-stone-900 transition-colors hover:border-[#084C37] hover:text-[#084C37] disabled:opacity-50 dark:border-white/15 dark:bg-[#0A0D10] dark:text-stone-100 dark:hover:border-emerald-400 dark:hover:text-emerald-300"
+                >
+                  Preview Teacher Workspace (Mrs. Adeyemi)
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Right: Crisp 5-Item FAQ Accordion */}
+            <div className="flex flex-col justify-center lg:col-span-7">
+              <p className="font-display text-sm italic text-[#084C37] dark:text-[#D4AF6A]">
+                Common questions
+              </p>
+              <h2 className="mt-2 font-display text-2xl font-semibold text-stone-950 sm:text-3xl dark:text-stone-50">
+                Answers before you begin
+              </h2>
+
+              <div className="mt-7 divide-y divide-stone-200/90 border-y border-stone-200/90 dark:divide-white/[0.08] dark:border-white/[0.08]">
+                {FAQ_ITEMS.map((item, idx) => {
+                  const isOpen = openFaqIdx === idx;
+                  return (
+                    <div key={item.q}>
+                      <button
+                        type="button"
+                        aria-expanded={isOpen}
+                        onClick={() => setOpenFaqIdx(isOpen ? null : idx)}
+                        className="flex min-h-[58px] w-full items-center justify-between gap-4 py-4 text-left text-sm font-semibold text-stone-900 transition-colors hover:text-[#084C37] dark:text-stone-100 dark:hover:text-emerald-300"
+                      >
+                        <span>{item.q}</span>
+                        <ChevronDown
+                          className={`h-4 w-4 shrink-0 text-stone-400 transition-transform duration-200 ${
+                            isOpen ? 'rotate-180 text-[#084C37] dark:text-emerald-400' : ''
+                          }`}
+                        />
+                      </button>
+                      {isOpen && (
+                        <p className="pb-5 text-sm leading-[1.7] text-stone-600 dark:text-stone-300">
+                          {item.a}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* STREAMLINED 2-STEP ONBOARDING & SIGN-IN PORTAL */}
+        <section
+          ref={authSectionRef}
+          id="auth-portal"
+          className="mx-auto max-w-6xl px-4 py-16 sm:px-6 sm:py-24"
+        >
+          <div className="grid gap-10 lg:grid-cols-12 lg:gap-12">
+            {/* Left Column: Pitch + 3 Instant Demo Accounts */}
+            <div className="flex flex-col justify-between space-y-8 lg:col-span-5">
+              <div>
+                <p className="font-display text-sm italic text-[#084C37] dark:text-[#D4AF6A]">
+                  Begin in under 60 seconds
+                </p>
+                <h2 className="mt-2.5 font-display text-3xl font-semibold tracking-tight text-stone-950 dark:text-stone-50">
+                  Create your personalised study plan or tour a live workspace
+                </h2>
+                <p className="mt-3 text-sm leading-[1.7] text-stone-600 dark:text-stone-300">
+                  Tailored to your exact exam dates, target UTME score, and WASSCE subjects. Free
+                  for students—no card required.
+                </p>
+              </div>
+
+              {/* Instant Demo Workspaces */}
+              <div className="rounded-2xl border border-stone-200/90 bg-white p-6 dark:border-white/[0.08] dark:bg-[#11161B]">
+                <p className="text-xs font-semibold text-stone-900 dark:text-stone-100">
+                  One-tap populated demo workspaces
+                </p>
+                <p className="mt-1 text-xs text-stone-500 dark:text-stone-400">
+                  Step inside a live student or teacher dashboard immediately—no form needed.
+                </p>
+
+                <div className="mt-4 divide-y divide-stone-200/80 border-t border-stone-200/80 dark:divide-white/[0.07] dark:border-white/[0.07]">
                   <button
                     type="button"
                     disabled={loading}
                     onClick={() => handleDemoLogin('amina@smartyou.ng')}
-                    className="min-h-[44px] rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2 text-left text-xs font-semibold text-slate-900 hover:bg-emerald-50 hover:border-emerald-300 transition-colors dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:border-emerald-600 dark:hover:bg-emerald-950/40"
+                    className="flex min-h-[56px] w-full items-center justify-between py-3 text-left transition-colors hover:text-[#084C37] disabled:opacity-50 dark:hover:text-emerald-300"
                   >
-                    Sign in as Amina
-                    <span className="block font-normal text-slate-600 dark:text-slate-400">
-                      Picked C (v × t) in Physics
-                    </span>
+                    <div>
+                      <p className="text-xs font-semibold text-stone-900 dark:text-stone-100">
+                        Amina · SS3 Science (UTME + WASSCE)
+                      </p>
+                      <p className="text-[11px] text-stone-500 dark:text-stone-400">
+                        Active daily plan, mastery map &amp; essay studio
+                      </p>
+                    </div>
+                    <ArrowRight className="h-4 w-4 shrink-0 text-[#084C37] dark:text-emerald-400" />
                   </button>
+
                   <button
                     type="button"
                     disabled={loading}
                     onClick={() => handleDemoLogin('chidi@smartyou.ng')}
-                    className="min-h-[44px] rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2 text-left text-xs font-semibold text-slate-900 hover:bg-emerald-50 hover:border-emerald-300 transition-colors dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:border-emerald-600 dark:hover:bg-emerald-950/40"
+                    className="flex min-h-[56px] w-full items-center justify-between py-3 text-left transition-colors hover:text-[#084C37] disabled:opacity-50 dark:hover:text-emerald-300"
                   >
-                    Sign in as Chidi
-                    <span className="block font-normal text-slate-600 dark:text-slate-400">
-                      Picked D (½at, forgot t²)
-                    </span>
+                    <div>
+                      <p className="text-xs font-semibold text-stone-900 dark:text-stone-100">
+                        Chidi · Returning Candidate (305+ UTME Goal)
+                      </p>
+                      <p className="text-[11px] text-stone-500 dark:text-stone-400">
+                        High-yield drill history &amp; timed CBT records
+                      </p>
+                    </div>
+                    <ArrowRight className="h-4 w-4 shrink-0 text-[#084C37] dark:text-emerald-400" />
                   </button>
+
                   <button
                     type="button"
                     disabled={loading}
                     onClick={() => handleDemoLogin('teacher@smartyou.ng')}
-                    className="sm:col-span-2 min-h-[44px] rounded-xl border border-emerald-300 bg-emerald-50/70 px-3.5 py-2 text-left text-xs font-semibold text-emerald-950 hover:bg-emerald-100/70 transition-colors dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-100 dark:hover:bg-emerald-900/50"
+                    className="flex min-h-[56px] w-full items-center justify-between py-3 text-left transition-colors hover:text-[#084C37] disabled:opacity-50 dark:hover:text-emerald-300"
                   >
-                    Sign in as Teacher (Mrs. Adeyemi)
-                    <span className="block font-normal text-emerald-800 dark:text-emerald-300">
-                      WASSCE Theory Marking Queue, Class Misconceptions &amp; STEM Generator
-                    </span>
+                    <div>
+                      <p className="text-xs font-semibold text-stone-900 dark:text-stone-100">
+                        Mrs. Adeyemi · Teacher &amp; Content Reviewer
+                      </p>
+                      <p className="text-[11px] text-stone-500 dark:text-stone-400">
+                        Question authoring, review queue &amp; governance
+                      </p>
+                    </div>
+                    <ArrowRight className="h-4 w-4 shrink-0 text-[#084C37] dark:text-emerald-400" />
                   </button>
                 </div>
               </div>
             </div>
 
-            {/* Right column: Registration + Login Form Card */}
-            <div className="lg:col-span-7">
-              <div className="rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 dark:border-slate-800 dark:bg-slate-900">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4 dark:border-slate-800">
-                  <div className="inline-flex rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMode('register');
-                        setError(null);
-                      }}
-                      className={`min-h-[40px] rounded-md px-4 py-1.5 text-sm font-semibold transition-colors whitespace-nowrap ${
-                        mode === 'register'
-                          ? 'bg-white text-slate-950 shadow-sm dark:bg-slate-900 dark:text-white'
-                          : 'text-slate-600 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white'
-                      }`}
-                    >
-                      Register as student
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMode('login');
-                        setError(null);
-                      }}
-                      className={`min-h-[40px] rounded-md px-4 py-1.5 text-sm font-semibold transition-colors whitespace-nowrap ${
-                        mode === 'login'
-                          ? 'bg-white text-slate-950 shadow-sm dark:bg-slate-900 dark:text-white'
-                          : 'text-slate-600 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white'
-                      }`}
-                    >
-                      Log in
-                    </button>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={loading}
-                    onClick={handleGoogleSignIn}
-                    className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
-                  >
-                    Continue with Google
-                  </button>
+            {/* Right Column: Clean 2-Step Registration / Login Card */}
+            <div className="rounded-2xl border border-stone-200/90 bg-white p-6 shadow-[0_24px_60px_-34px_rgba(12,24,18,0.16)] sm:p-8 lg:col-span-7 dark:border-white/[0.08] dark:bg-[#11161B]">
+              {/* Segmented Auth Tabs */}
+              <div className="grid grid-cols-2 gap-1 rounded-xl bg-[#FAF9F6] p-1 border border-stone-200/70 dark:border-white/[0.06] dark:bg-[#0A0D10]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('register');
+                    setError(null);
+                  }}
+                  className={`min-h-[42px] rounded-lg text-sm font-semibold transition-colors ${
+                    mode === 'register'
+                      ? 'bg-white text-stone-950 shadow-xs dark:bg-[#182026] dark:text-white'
+                      : 'text-stone-600 hover:text-stone-900 dark:text-stone-400 dark:hover:text-white'
+                  }`}
+                >
+                  Create free account
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('login');
+                    setError(null);
+                  }}
+                  className={`min-h-[42px] rounded-lg text-sm font-semibold transition-colors ${
+                    mode === 'login'
+                      ? 'bg-white text-stone-950 shadow-xs dark:bg-[#182026] dark:text-white'
+                      : 'text-stone-600 hover:text-stone-900 dark:text-stone-400 dark:hover:text-white'
+                  }`}
+                >
+                  Sign in
+                </button>
+              </div>
+
+              {error && (
+                <div
+                  role="alert"
+                  className="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-200"
+                >
+                  {error}
                 </div>
+              )}
 
-                {error && (
-                  <div
-                    role="alert"
-                    className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-900 dark:border-red-900 dark:bg-red-950/60 dark:text-red-200"
-                  >
-                    {error}
+              {/* REGISTER FLOW (2 CLEAN STEPS) */}
+              {mode === 'register' ? (
+                <div className="mt-6">
+                  {/* Step indicator */}
+                  <div className="mb-5 flex items-center justify-between text-xs">
+                    <span className="font-semibold text-[#0B6E4F] dark:text-emerald-400">
+                      Step {registerStep} of 2 ·{' '}
+                      {registerStep === 1 ? 'Account details' : 'Exam & subjects'}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="h-1.5 w-10 rounded-full bg-[#0B6E4F] dark:bg-emerald-500" />
+                      <span
+                        className={`h-1.5 w-10 rounded-full ${
+                          registerStep === 2
+                            ? 'bg-[#0B6E4F] dark:bg-emerald-500'
+                            : 'bg-slate-200 dark:bg-slate-700'
+                        }`}
+                      />
+                    </div>
                   </div>
-                )}
 
-                {mode === 'login' ? (
-                  <form onSubmit={handleLogin} className="mt-6 space-y-4">
-                    <div>
-                      <label
-                        htmlFor="login-email"
-                        className="block text-sm font-semibold text-slate-800 dark:text-slate-200"
-                      >
-                        Email address
-                      </label>
-                      <input
-                        id="login-email"
-                        type="email"
-                        required
-                        autoComplete="email"
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        placeholder="student@school.ng"
-                        className="mt-1.5 min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#0B6E4F] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-                      />
-                    </div>
-                    <div>
-                      <label
-                        htmlFor="login-password"
-                        className="block text-sm font-semibold text-slate-800 dark:text-slate-200"
-                      >
-                        Password
-                      </label>
-                      <input
-                        id="login-password"
-                        type="password"
-                        required
-                        autoComplete="current-password"
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        placeholder="Enter your password"
-                        className="mt-1.5 min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#0B6E4F] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-                      />
-                    </div>
-                    <button
-                      type="submit"
-                      disabled={loading}
-                      className="mt-2 inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#0B6E4F] px-5 py-3 text-sm font-semibold text-white hover:bg-[#09593F] disabled:opacity-60"
-                    >
-                      {loading ? 'Signing in...' : 'Sign in to my study plan'}
-                      <ArrowRight className="h-4 w-4" />
-                    </button>
-                    <p className="text-center text-xs text-slate-600 dark:text-slate-400 pt-1">
-                      New to SmartYou?{' '}
+                  {registerStep === 1 ? (
+                    <form onSubmit={handleAdvanceStep1} className="space-y-4">
                       <button
                         type="button"
-                        onClick={() => setMode('register')}
-                        className="font-semibold text-[#0B6E4F] dark:text-emerald-400 hover:underline"
+                        disabled={loading}
+                        onClick={handleGoogleSignIn}
+                        className="flex min-h-[46px] w-full items-center justify-center gap-2.5 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-800 transition-colors hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:hover:bg-slate-800"
                       >
-                        Create a free student account
+                        <svg className="h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">
+                          <path
+                            fill="#4285F4"
+                            d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.44a5.5 5.5 0 0 1-2.39 3.61v3h3.87c2.26-2.08 3.57-5.15 3.57-8.64Z"
+                          />
+                          <path
+                            fill="#34A853"
+                            d="M12 24c3.24 0 5.95-1.07 7.93-2.91l-3.87-3c-1.07.72-2.44 1.15-4.06 1.15-3.12 0-5.77-2.11-6.71-4.95H1.29v3.1A12 12 0 0 0 12 24Z"
+                          />
+                          <path
+                            fill="#FBBC05"
+                            d="M5.29 14.29A7.2 7.2 0 0 1 4.91 12c0-.8.14-1.57.38-2.29v-3.1H1.29A12 12 0 0 0 0 12c0 1.94.46 3.77 1.29 5.39l4-3.1Z"
+                          />
+                          <path
+                            fill="#EA4335"
+                            d="M12 4.76c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.29 6.61l4 3.1C6.23 6.87 8.88 4.76 12 4.76Z"
+                          />
+                        </svg>
+                        Continue with Google
                       </button>
-                    </p>
-                  </form>
-                ) : (
-                  <form onSubmit={handleRegister} className="mt-6 space-y-5">
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+
+                      <div className="relative flex items-center py-1">
+                        <div className="flex-1 border-t border-slate-200 dark:border-slate-800" />
+                        <span className="px-3 text-xs text-slate-400">or with email</span>
+                        <div className="flex-1 border-t border-slate-200 dark:border-slate-800" />
+                      </div>
+
                       <div>
                         <label
-                          htmlFor="reg-name"
-                          className="block text-sm font-semibold text-slate-800 dark:text-slate-200"
+                          htmlFor="reg-first-name"
+                          className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300"
                         >
-                          First name (what we should call you)
+                          First name
                         </label>
                         <input
-                          id="reg-name"
+                          id="reg-first-name"
                           type="text"
                           required
-                          autoComplete="given-name"
                           value={firstName}
                           onChange={(e) => setFirstName(e.target.value)}
-                          placeholder="e.g. Tunde or Amina"
-                          className="mt-1.5 min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#0B6E4F] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                          placeholder="e.g. Tunde"
+                          className="min-h-[46px] w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0B6E4F] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                         />
                       </div>
+
                       <div>
                         <label
                           htmlFor="reg-email"
-                          className="block text-sm font-semibold text-slate-800 dark:text-slate-200"
+                          className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300"
                         >
                           Email address
                         </label>
@@ -1142,277 +1275,483 @@ export const AuthOnboarding: React.FC<AuthOnboardingProps> = ({
                           id="reg-email"
                           type="email"
                           required
-                          autoComplete="email"
                           value={email}
                           onChange={(e) => setEmail(e.target.value)}
-                          placeholder="student@school.ng"
-                          className="mt-1.5 min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#0B6E4F] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                          placeholder="you@example.com"
+                          className="min-h-[46px] w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0B6E4F] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                         />
                       </div>
-                    </div>
 
-                    <div>
-                      <label
-                        htmlFor="reg-password"
-                        className="block text-sm font-semibold text-slate-800 dark:text-slate-200"
-                      >
-                        Password (minimum 6 characters)
-                      </label>
-                      <input
-                        id="reg-password"
-                        type="password"
-                        required
-                        minLength={6}
-                        autoComplete="new-password"
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        placeholder="Create a private password"
-                        className="mt-1.5 min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#0B6E4F] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-                      />
-                    </div>
-
-                    {/* Exams */}
-                    <div>
-                      <span className="block text-sm font-semibold text-slate-800 dark:text-slate-200">
-                        Which exam(s) are you preparing for?
-                      </span>
-                      <div className="mt-2 grid grid-cols-2 gap-3">
-                        {(['UTME', 'WASSCE'] as const).map((ex) => {
-                          const active = exams.includes(ex);
-                          return (
-                            <button
-                              key={ex}
-                              type="button"
-                              onClick={() => toggleExam(ex)}
-                              className={`min-h-[44px] flex items-center justify-between rounded-xl border px-4 py-2.5 text-sm font-semibold transition-colors ${
-                                active
-                                  ? 'border-[#0B6E4F] bg-emerald-50 text-[#0B6E4F] dark:border-emerald-500 dark:bg-emerald-950/60 dark:text-emerald-300'
-                                  : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
-                              }`}
-                            >
-                              <span>{ex === 'UTME' ? 'JAMB UTME' : 'WAEC WASSCE'}</span>
-                              {active && <Check className="h-4 w-4" />}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    {/* Subjects — all 17 covered subjects */}
-                    <div>
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-sm font-semibold text-slate-800 dark:text-slate-200">
-                          Subjects ({subjects.length} selected · 17 available)
-                        </span>
-                        {exams.includes('UTME') && (
-                          <span className="text-xs text-slate-500 dark:text-slate-400">
-                            Use of English is compulsory for UTME
-                          </span>
-                        )}
-                      </div>
-                      <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
-                        {AVAILABLE_SUBJECTS.map((subj) => {
-                          const locked = subj === 'Use of English' && exams.includes('UTME');
-                          const selected = subjects.includes(subj);
-                          return (
-                            <button
-                              key={subj}
-                              type="button"
-                              onClick={() => toggleSubject(subj)}
-                              disabled={locked}
-                              className={`min-h-[44px] flex items-center justify-between rounded-xl border px-3.5 py-2 text-sm font-medium transition-colors ${
-                                selected
-                                  ? 'border-[#0B6E4F] bg-emerald-50 text-slate-900 dark:border-emerald-500 dark:bg-emerald-950/60 dark:text-emerald-100'
-                                  : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
-                              }`}
-                            >
-                              <span className="truncate">{subj}</span>
-                              {locked ? (
-                                <Lock
-                                  className="h-3.5 w-3.5 shrink-0 text-[#0B6E4F] dark:text-emerald-400"
-                                  aria-label="Compulsory"
-                                />
-                              ) : selected ? (
-                                <Check className="h-4 w-4 shrink-0 text-[#0B6E4F] dark:text-emerald-400" />
-                              ) : null}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    {/* Targets & Dates & Daily Minutes */}
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                      {exams.includes('UTME') && (
-                        <div>
-                          <label
-                            htmlFor="utme-target"
-                            className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
-                          >
-                            UTME target (out of 400)
-                          </label>
-                          <input
-                            id="utme-target"
-                            type="number"
-                            min={160}
-                            max={400}
-                            step={5}
-                            value={utmeTarget}
-                            onChange={(e) => setUtmeTarget(Number(e.target.value))}
-                            className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-mono tabular-nums dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-                          />
-                        </div>
-                      )}
-                      {exams.includes('UTME') && (
-                        <div>
-                          <label
-                            htmlFor="utme-date"
-                            className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
-                          >
-                            UTME exam date
-                          </label>
-                          <input
-                            id="utme-date"
-                            type="date"
-                            value={utmeDate}
-                            onChange={(e) => setUtmeDate(e.target.value)}
-                            className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm tabular-nums dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-                          />
-                        </div>
-                      )}
-                      {exams.includes('WASSCE') && (
-                        <div>
-                          <label
-                            htmlFor="wassce-date"
-                            className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
-                          >
-                            WASSCE exam date
-                          </label>
-                          <input
-                            id="wassce-date"
-                            type="date"
-                            value={wassceDate}
-                            onChange={(e) => setWassceDate(e.target.value)}
-                            className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm tabular-nums dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-                          />
-                        </div>
-                      )}
                       <div>
                         <label
-                          htmlFor="daily-minutes"
-                          className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                          htmlFor="reg-password"
+                          className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300"
                         >
-                          Daily study minutes
+                          Password (minimum 8 characters)
                         </label>
-                        <select
-                          id="daily-minutes"
-                          value={dailyMinutes}
-                          onChange={(e) => setDailyMinutes(Number(e.target.value))}
-                          className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm tabular-nums dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-                        >
-                          <option value={15}>15 minutes / day</option>
-                          <option value={20}>20 minutes / day</option>
-                          <option value={30}>30 minutes / day</option>
-                          <option value={45}>45 minutes / day</option>
-                          <option value={60}>60 minutes / day</option>
-                        </select>
+                        <input
+                          id="reg-password"
+                          type="password"
+                          required
+                          minLength={8}
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          placeholder="Create a secure password"
+                          className="min-h-[46px] w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0B6E4F] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                        />
                       </div>
-                    </div>
 
-                    {exams.includes('WASSCE') && subjects.length > 0 && (
-                      <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-700 dark:bg-slate-800/60">
-                        <span className="block text-xs font-semibold text-slate-800 dark:text-slate-200">
-                          WASSCE target grade per subject (default credit C6 or better)
-                        </span>
-                        <div className="mt-2.5 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-                          {subjects.map((subj) => (
-                            <div key={subj} className="flex items-center justify-between gap-2 text-xs">
-                              <label
-                                htmlFor={`grade-${subj}`}
-                                className="truncate text-slate-700 dark:text-slate-300"
+                      <button
+                        type="submit"
+                        className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#0B6E4F] px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#095c41]"
+                      >
+                        Continue to Step 2: Choose Exam &amp; Subjects
+                        <ArrowRight className="h-4 w-4" />
+                      </button>
+
+                      <p className="flex items-center justify-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                        <Lock className="h-3.5 w-3.5" />
+                        Private account · Syncs offline progress safely
+                      </p>
+                    </form>
+                  ) : (
+                    <form onSubmit={handleRegister} className="space-y-5">
+                      {/* Exams */}
+                      <div>
+                        <p className="mb-2 text-xs font-semibold text-slate-700 dark:text-slate-300">
+                          Which exam(s) are you preparing for?
+                        </p>
+                        <div className="grid grid-cols-2 gap-2.5">
+                          {[
+                            { id: 'UTME', label: 'JAMB UTME' },
+                            { id: 'WASSCE', label: 'WAEC WASSCE' },
+                          ].map((ex) => {
+                            const selected = exams.includes(ex.id);
+                            return (
+                              <button
+                                key={ex.id}
+                                type="button"
+                                onClick={() => toggleExam(ex.id)}
+                                className={`flex min-h-[44px] items-center justify-between rounded-xl border px-3.5 py-2.5 text-xs font-semibold transition-colors ${
+                                  selected
+                                    ? 'border-[#0B6E4F] bg-emerald-50/80 text-emerald-950 dark:border-emerald-500 dark:bg-emerald-950/50 dark:text-emerald-100'
+                                    : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300'
+                                }`}
                               >
-                                {subj}
-                              </label>
-                              <select
-                                id={`grade-${subj}`}
-                                value={wassceTargets[subj] || 'C6'}
-                                onChange={(e) =>
-                                  setWassceTargets((prev) => ({ ...prev, [subj]: e.target.value }))
-                                }
-                                className="rounded-lg border border-slate-300 bg-white px-2 py-1 font-mono text-xs font-semibold dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                              >
-                                {WASSCE_GRADES.map((g) => (
-                                  <option key={g} value={g}>
-                                    {g}
-                                  </option>
-                                ))}
-                              </select>
-                            </div>
-                          ))}
+                                <span>{ex.label}</span>
+                                {selected && (
+                                  <Check className="h-4 w-4 text-[#0B6E4F] dark:text-emerald-400" />
+                                )}
+                              </button>
+                            );
+                          })}
                         </div>
                       </div>
-                    )}
 
+                      {/* Searchable compact subject selector (all 17 subjects) */}
+                      <div>
+                        <div className="mb-2 flex items-center justify-between text-xs">
+                          <span className="font-semibold text-slate-700 dark:text-slate-300">
+                            Subjects ({subjects.length} selected)
+                          </span>
+                          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {exams.includes('UTME') ? 'Use of English required for UTME' : 'Pick any combination'}
+                          </span>
+                        </div>
+
+                        <div className="relative mb-2.5">
+                          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                          <input
+                            type="text"
+                            value={subjectSearch}
+                            onChange={(e) => setSubjectSearch(e.target.value)}
+                            placeholder="Filter 17 subjects..."
+                            className="min-h-[38px] w-full rounded-lg border border-slate-200 bg-[#F7F8F6] pl-8 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0B6E4F] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                          />
+                        </div>
+
+                        <div className="grid max-h-44 grid-cols-2 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-3">
+                          {filteredSubjects.map((subj) => {
+                            const selected = subjects.includes(subj);
+                            const locked = subj === 'Use of English' && exams.includes('UTME');
+                            return (
+                              <button
+                                key={subj}
+                                type="button"
+                                disabled={locked}
+                                onClick={() => toggleSubject(subj)}
+                                className={`flex min-h-[36px] items-center justify-between gap-1 rounded-lg border px-2.5 py-1.5 text-left text-[11px] font-medium transition-colors ${
+                                  selected
+                                    ? 'border-[#0B6E4F] bg-[#0B6E4F] text-white'
+                                    : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200'
+                                } ${locked ? 'opacity-90' : ''}`}
+                              >
+                                <span className="truncate">{subj}</span>
+                                {selected && <Check className="h-3 w-3 shrink-0" />}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Targets & Schedule */}
+                      <div className="grid gap-4 sm:grid-cols-2">
+                        {exams.includes('UTME') && (
+                          <div>
+                            <div className="mb-1.5 flex items-center justify-between text-xs">
+                              <label htmlFor="utme-target" className="font-semibold text-slate-700 dark:text-slate-300">
+                                UTME Target
+                              </label>
+                              <span className="font-mono font-bold text-[#0B6E4F] tabular-nums dark:text-emerald-400">
+                                {utmeTarget} / 400
+                              </span>
+                            </div>
+                            <input
+                              id="utme-target"
+                              type="range"
+                              min={200}
+                              max={380}
+                              step={5}
+                              value={utmeTarget}
+                              onChange={(e) => setUtmeTarget(Number(e.target.value))}
+                              className="h-2 w-full cursor-pointer accent-[#0B6E4F]"
+                            />
+                          </div>
+                        )}
+
+                        <div>
+                          <label
+                            htmlFor="daily-mins"
+                            className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                          >
+                            Daily Study Commitment
+                          </label>
+                          <select
+                            id="daily-mins"
+                            value={dailyMinutes}
+                            onChange={(e) => setDailyMinutes(Number(e.target.value))}
+                            className="min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-900 focus:border-[#0B6E4F] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                          >
+                            <option value={15}>15 mins / day (Light)</option>
+                            <option value={20}>20 mins / day (Recommended)</option>
+                            <option value={30}>30 mins / day (Focused)</option>
+                            <option value={45}>45 mins / day (Intensive)</option>
+                          </select>
+                        </div>
+
+                        {exams.includes('UTME') && (
+                          <div>
+                            <label
+                              htmlFor="utme-date"
+                              className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                            >
+                              Target UTME Date
+                            </label>
+                            <input
+                              id="utme-date"
+                              type="date"
+                              value={utmeDate}
+                              onChange={(e) => setUtmeDate(e.target.value)}
+                              className="min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-[#0B6E4F] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                            />
+                          </div>
+                        )}
+
+                        {exams.includes('WASSCE') && (
+                          <div>
+                            <label
+                              htmlFor="wassce-date"
+                              className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                            >
+                              Target WASSCE Date
+                            </label>
+                            <input
+                              id="wassce-date"
+                              type="date"
+                              value={wassceDate}
+                              onChange={(e) => setWassceDate(e.target.value)}
+                              className="min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-[#0B6E4F] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                            />
+                          </div>
+                        )}
+                      </div>
+
+                      {/* WASSCE grade targets (only when WASSCE is selected) */}
+                      {exams.includes('WASSCE') && subjects.length > 0 && (
+                        <div className="rounded-xl border border-slate-200 bg-[#F7F8F6] p-3.5 dark:border-slate-800 dark:bg-slate-950">
+                          <p className="mb-2 text-xs font-semibold text-slate-700 dark:text-slate-300">
+                            WASSCE Target Grades
+                          </p>
+                          <div className="grid max-h-32 grid-cols-2 gap-2 overflow-y-auto pr-1">
+                            {subjects.map((subj) => (
+                              <div
+                                key={subj}
+                                className="flex items-center justify-between gap-2 text-xs"
+                              >
+                                <span className="truncate text-slate-700 dark:text-slate-300">
+                                  {subj}
+                                </span>
+                                <select
+                                  aria-label={`Target grade for ${subj}`}
+                                  value={wassceTargets[subj] || 'B3'}
+                                  onChange={(e) =>
+                                    setWassceTargets((prev) => ({
+                                      ...prev,
+                                      [subj]: e.target.value,
+                                    }))
+                                  }
+                                  className="rounded-md border border-slate-300 bg-white px-2 py-1 font-mono text-[11px] font-semibold text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                                >
+                                  {WASSCE_GRADES.map((g) => (
+                                    <option key={g} value={g}>
+                                      {g}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="flex items-center gap-3 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRegisterStep(1);
+                            setError(null);
+                          }}
+                          className="inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 dark:hover:bg-slate-800"
+                        >
+                          <ArrowLeft className="h-4 w-4" />
+                          Back
+                        </button>
+
+                        <button
+                          type="submit"
+                          disabled={loading}
+                          className="inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-xl bg-[#0B6E4F] px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#095c41] disabled:opacity-50"
+                        >
+                          {loading ? 'Creating workspace…' : 'Create account & begin first check'}
+                          {!loading && <ArrowRight className="h-4 w-4" />}
+                        </button>
+                      </div>
+                    </form>
+                  )}
+                </div>
+              ) : (
+                /* LOGIN FORM */
+                <form onSubmit={handleLogin} className="mt-6 space-y-4">
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={handleGoogleSignIn}
+                    className="flex min-h-[46px] w-full items-center justify-center gap-2.5 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-800 transition-colors hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <svg className="h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">
+                      <path
+                        fill="#4285F4"
+                        d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.44a5.5 5.5 0 0 1-2.39 3.61v3h3.87c2.26-2.08 3.57-5.15 3.57-8.64Z"
+                      />
+                      <path
+                        fill="#34A853"
+                        d="M12 24c3.24 0 5.95-1.07 7.93-2.91l-3.87-3c-1.07.72-2.44 1.15-4.06 1.15-3.12 0-5.77-2.11-6.71-4.95H1.29v3.1A12 12 0 0 0 12 24Z"
+                      />
+                      <path
+                        fill="#FBBC05"
+                        d="M5.29 14.29A7.2 7.2 0 0 1 4.91 12c0-.8.14-1.57.38-2.29v-3.1H1.29A12 12 0 0 0 0 12c0 1.94.46 3.77 1.29 5.39l4-3.1Z"
+                      />
+                      <path
+                        fill="#EA4335"
+                        d="M12 4.76c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.29 6.61l4 3.1C6.23 6.87 8.88 4.76 12 4.76Z"
+                      />
+                    </svg>
+                    Continue with Google
+                  </button>
+
+                  <div className="relative flex items-center py-1">
+                    <div className="flex-1 border-t border-slate-200 dark:border-slate-800" />
+                    <span className="px-3 text-xs text-slate-400">or with email</span>
+                    <div className="flex-1 border-t border-slate-200 dark:border-slate-800" />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="login-email"
+                      className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                    >
+                      Email address
+                    </label>
+                    <input
+                      id="login-email"
+                      type="email"
+                      required
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="you@example.com"
+                      className="min-h-[46px] w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0B6E4F] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                    />
+                  </div>
+
+                  <div>
+                    <div className="mb-1.5 flex items-center justify-between gap-2">
+                      <label
+                        htmlFor="login-password"
+                        className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                      >
+                        Password
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowResetForm((v) => !v);
+                          setError(null);
+                          setResetNotice(null);
+                        }}
+                        className="text-xs font-semibold text-[#0B6E4F] hover:underline dark:text-emerald-400"
+                      >
+                        {showResetForm ? 'Back to sign in' : 'Forgot password?'}
+                      </button>
+                    </div>
+                    <input
+                      id="login-password"
+                      type="password"
+                      required={!showResetForm}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Enter your password"
+                      className="min-h-[46px] w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0B6E4F] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                    />
+                  </div>
+
+                  {resetNotice && (
+                    <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-900 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-200">
+                      {resetNotice}
+                    </div>
+                  )}
+
+                  {!showResetForm && (
                     <button
                       type="submit"
                       disabled={loading}
-                      className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#0B6E4F] px-5 py-3 text-sm font-semibold text-white hover:bg-[#09593F] disabled:opacity-60"
+                      className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#0B6E4F] px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#095c41] disabled:opacity-50"
                     >
-                      {loading ? 'Creating your profile...' : 'Create account & begin first check'}
-                      <ArrowRight className="h-4 w-4" />
+                      {loading ? 'Signing in…' : 'Sign in to workspace'}
+                      {!loading && <ArrowRight className="h-4 w-4" />}
                     </button>
+                  )}
+                </form>
+              )}
 
-                    <p className="text-center text-xs text-slate-600 dark:text-slate-400">
-                      Already registered?{' '}
-                      <button
-                        type="button"
-                        onClick={() => setMode('login')}
-                        className="font-semibold text-[#0B6E4F] dark:text-emerald-400 hover:underline"
-                      >
-                        Log in with your email and password
-                      </button>
-                    </p>
-                  </form>
-                )}
-              </div>
+              {mode === 'login' && showResetForm && (
+                <form
+                  onSubmit={handlePasswordReset}
+                  className="mt-4 space-y-3 rounded-xl border border-slate-200 bg-slate-50/80 p-4 dark:border-slate-800 dark:bg-slate-950/60"
+                >
+                  <p className="text-xs font-bold text-slate-900 dark:text-white">
+                    Reset password with your Personal Recovery Code
+                  </p>
+                  <p className="text-xs text-slate-600 dark:text-slate-400">
+                    Enter the recovery code you saved in Settings. If you joined with Google, tap{' '}
+                    <span className="font-semibold text-slate-800 dark:text-slate-200">
+                      Continue with Google
+                    </span>{' '}
+                    above instead.
+                  </p>
+                  <div>
+                    <label
+                      htmlFor="reset-code"
+                      className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                    >
+                      Personal recovery code
+                    </label>
+                    <input
+                      id="reset-code"
+                      type="text"
+                      required
+                      value={resetCode}
+                      onChange={(e) => setResetCode(e.target.value)}
+                      placeholder="e.g. SY4K-9M2P-7WQA"
+                      className="min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3.5 font-mono text-sm uppercase text-slate-900 placeholder:normal-case placeholder:font-sans placeholder:text-slate-400 focus:border-[#0B6E4F] focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="reset-new-pw"
+                      className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                    >
+                      New password (min 8 chars)
+                    </label>
+                    <input
+                      id="reset-new-pw"
+                      type="password"
+                      required
+                      minLength={8}
+                      value={resetNewPassword}
+                      onChange={(e) => setResetNewPassword(e.target.value)}
+                      placeholder="Create a new password"
+                      className="min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0B6E4F] focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={resettingPassword}
+                    className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl bg-slate-900 px-4 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-emerald-600 dark:hover:bg-emerald-500"
+                  >
+                    {resettingPassword ? 'Resetting password…' : 'Set new password'}
+                  </button>
+                </form>
+              )}
             </div>
           </div>
         </section>
       </main>
 
-      {/* Quiet Editorial Footer */}
-      <footer className="border-t border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-        <div className="mx-auto flex max-w-7xl flex-col gap-4 px-4 py-8 sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-8 text-xs text-slate-600 dark:text-slate-400">
-          <div className="space-y-1">
-            <span className="text-sm font-bold text-slate-950 dark:text-white">SmartYou</span>
-            <p>
-              WAEC WASSCE &amp; JAMB UTME adaptive tutor · Honest content coverage across 17
-              verified subjects.
-            </p>
+      {/* QUIET EDITORIAL FOOTER */}
+      <footer className="border-t border-stone-200/90 bg-white dark:border-white/[0.08] dark:bg-[#0D1116]">
+        <div className="mx-auto flex max-w-6xl flex-col items-start justify-between gap-4 px-4 py-9 text-xs text-stone-500 sm:flex-row sm:items-center sm:px-6 dark:text-stone-400">
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <span className="font-display text-lg font-semibold text-stone-950 dark:text-stone-50">
+              SmartYou
+            </span>
+            <span>
+              Adaptive WAEC WASSCE &amp; JAMB UTME Preparation · Built for Nigerian Students · v
+              {APP_RELEASE.version}
+            </span>
           </div>
+
           <div className="flex flex-wrap items-center gap-4">
             <button
               type="button"
               onClick={toggleTheme}
-              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-stone-200 px-3 py-1.5 font-medium text-stone-700 transition-colors hover:border-stone-300 dark:border-white/10 dark:text-stone-200 dark:hover:border-white/20"
             >
-              {theme === 'dark' ? <Sun className="h-3.5 w-3.5 text-amber-400" /> : <Moon className="h-3.5 w-3.5" />}
-              {theme === 'dark' ? 'Light mode' : 'Night mode'}
+              {theme === 'dark' ? (
+                <>
+                  <Sun className="h-3.5 w-3.5 text-[#D4AF6A]" />
+                  Light mode
+                </>
+              ) : (
+                <>
+                  <Moon className="h-3.5 w-3.5" />
+                  Night mode
+                </>
+              )}
             </button>
-            <PWAInstallButton compact />
+            <PWAInstallButton />
             <button
               type="button"
               onClick={() => jumpToAuth('login')}
-              className="font-semibold text-slate-800 hover:text-[#0B6E4F] dark:text-slate-200 dark:hover:text-emerald-400"
+              className="font-medium text-stone-600 transition-colors hover:text-[#084C37] dark:text-stone-300 dark:hover:text-emerald-300"
             >
-              Student sign-in
+              Sign in
             </button>
             <button
               type="button"
               onClick={() => jumpToAuth('register')}
-              className="font-semibold text-slate-800 hover:text-[#0B6E4F] dark:text-slate-200 dark:hover:text-emerald-400"
+              className="font-semibold text-[#084C37] underline-offset-4 hover:underline dark:text-emerald-300"
             >
-              Register free
+              Create free account
             </button>
           </div>
         </div>

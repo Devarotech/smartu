@@ -1,13 +1,47 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, BookOpen, CheckCircle2, HelpCircle, Lightbulb, WifiOff } from 'lucide-react';
+import {
+  ArrowLeft,
+  Atom,
+  Bookmark,
+  BookmarkCheck,
+  BookOpen,
+  ClipboardCheck,
+  Flag,
+  HelpCircle,
+  Lightbulb,
+  PauseCircle,
+  PlayCircle,
+  RotateCcw,
+  Trash2,
+  WifiOff,
+} from 'lucide-react';
 import { apiFetch } from '../lib/api';
 import { enqueueOfflineAttempt, getCachedQuestionsForUser } from '../engine/offlineQueue';
 import { useOnlineStatus } from '../hooks/usePWAInstall';
 import { FivePartExplanation } from './FivePartExplanation';
+import { SessionSummaryModal } from './SessionSummaryModal';
+import { ReferenceDrawer } from './ReferenceDrawer';
 import { MathFormulaText } from './MathFormulaText';
+import { ReadAloudButton } from './ReadAloudButton';
 import { useUiPreferences } from '../lib/uiPreferences';
 import { CardListSkeleton, ReadingAndFocusToolbar } from './UiPrimitives';
+import {
+  buildSessionSummary,
+  formatCompletenessBadge,
+  type SessionSummaryInputItem,
+} from '../engine/masterReview';
 import type { QuestionRecord } from '../engine/types';
+
+interface PausedPracticeState {
+  question: QuestionRecord;
+  selectedOption: string | null;
+  writtenWork: string;
+  sessionItems: SessionSummaryInputItem[];
+  flaggedIds: string[];
+  examFilter: string;
+  subjectFilter: string;
+  savedAt: string;
+}
 
 interface PracticeWorkspaceProps {
   userId: number;
@@ -25,7 +59,8 @@ export const PracticeWorkspace: React.FC<PracticeWorkspaceProps> = ({
   onOfflineQueued,
 }) => {
   const isOnline = useOnlineStatus();
-  const { stemSizeClass, optionSizeClass, setFocusMode } = useUiPreferences();
+  const { stemSizeClass, optionSizeClass, setFocusMode, pushToast } = useUiPreferences();
+  const pauseStorageKey = `smartyou_paused_practice_v1_${userId}`;
   const [questions, setQuestions] = useState<QuestionRecord[]>([]);
   const [totalCount, setTotalCount] = useState(0);
   const [totalBankCount, setTotalBankCount] = useState(0);
@@ -34,6 +69,8 @@ export const PracticeWorkspace: React.FC<PracticeWorkspaceProps> = ({
   const [loadingMore, setLoadingMore] = useState(false);
   const [seenIds, setSeenIds] = useState<Set<string>>(new Set());
   const [missedIds, setMissedIds] = useState<Set<string>>(new Set());
+  const [savedIds, setSavedIds] = useState<Set<string>>(new Set());
+  const [flaggedIds, setFlaggedIds] = useState<Set<string>>(new Set());
   const [examFilter, setExamFilter] = useState('all');
   const [subjectFilter, setSubjectFilter] = useState('all');
   const [formatFilter, setFormatFilter] = useState('all');
@@ -48,17 +85,55 @@ export const PracticeWorkspace: React.FC<PracticeWorkspaceProps> = ({
   const [flagForTeacher, setFlagForTeacher] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState<any>(null);
-  const [showCorrectExplanation, setShowCorrectExplanation] = useState(true);
+  const [retryingCurrent, setRetryingCurrent] = useState<{ originalAttemptId: number | null } | null>(null);
   const [offlineSavedMsg, setOfflineSavedMsg] = useState<string | null>(null);
-  const [drillStats, setDrillStats] = useState({ correct: 0, total: 0 });
+  const [sessionItems, setSessionItems] = useState<SessionSummaryInputItem[]>([]);
+  const [showSummaryModal, setShowSummaryModal] = useState(false);
+  const [pausedSession, setPausedSession] = useState<PausedPracticeState | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [hintText, setHintText] = useState<string | null>(null);
   const [loadingHint, setLoadingHint] = useState(false);
   const [hintError, setHintError] = useState<string | null>(null);
+  const [refDrawerOpen, setRefDrawerOpen] = useState(false);
   const startTimeRef = useRef<number>(Date.now());
 
   const [usingOfflinePack, setUsingOfflinePack] = useState(false);
+
+  const defaultRefTab = (() => {
+    const subj = (activeQuestion?.subject || subjectFilter || '').toLowerCase();
+    if (subj.includes('physics')) return 'physics' as const;
+    if (subj.includes('math')) return 'maths' as const;
+    if (subj.includes('bio') || subj.includes('agric')) return 'biology' as const;
+    if (subj.includes('chem')) return 'chem_guide' as const;
+    if (subj.includes('econ') || subj.includes('comm') || subj.includes('account')) return 'commercial' as const;
+    return 'periodic' as const;
+  })();
+
+  // Load saved question bookmarks & any paused session from localStorage
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(pauseStorageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw) as PausedPracticeState;
+        if (parsed?.question?.id) {
+          setPausedSession(parsed);
+        }
+      }
+    } catch {
+      // ignore corrupted storage
+    }
+
+    if (isOnline) {
+      apiFetch<{ saved: Array<{ questionId: string }> }>('/api/saved-questions')
+        .then((res) => {
+          setSavedIds(new Set((res.saved || []).map((s) => s.questionId)));
+        })
+        .catch(() => {
+          // non-blocking
+        });
+    }
+  }, [userId, isOnline]);
 
   const loadQuestions = async () => {
     setLoading(true);
@@ -160,17 +235,125 @@ export const PracticeWorkspace: React.FC<PracticeWorkspaceProps> = ({
     setIsGuess(false);
     setFlagForTeacher(false);
     setResult(null);
+    setRetryingCurrent(null);
     setOfflineSavedMsg(null);
-    setShowCorrectExplanation(true);
     setHintText(null);
     setHintError(null);
     startTimeRef.current = Date.now();
   };
 
+  const handleToggleSaveQuestion = async (q: QuestionRecord) => {
+    const alreadySaved = savedIds.has(q.id);
+    if (!isOnline) {
+      pushToast('Saving bookmarks syncs when you are online.', 'info');
+      return;
+    }
+    try {
+      if (alreadySaved) {
+        await apiFetch(`/api/saved-questions/${encodeURIComponent(q.id)}`, { method: 'DELETE' });
+        setSavedIds((prev) => {
+          const next = new Set(prev);
+          next.delete(q.id);
+          return next;
+        });
+        pushToast('Removed from Saved Questions.', 'info');
+      } else {
+        await apiFetch('/api/saved-questions', {
+          method: 'POST',
+          body: JSON.stringify({ questionId: q.id, note: `${q.subject} · ${q.topic}` }),
+        });
+        setSavedIds((prev) => new Set(prev).add(q.id));
+        pushToast('Saved to your Revision Queue in Progress!', 'success');
+      }
+    } catch {
+      pushToast('Could not update saved question right now.', 'error');
+    }
+  };
+
+  const handleToggleFlag = (questionId: string) => {
+    setFlaggedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(questionId)) {
+        next.delete(questionId);
+        pushToast('Unflagged question.', 'info');
+      } else {
+        next.add(questionId);
+        pushToast('Flagged for review in this session.', 'info');
+      }
+      return next;
+    });
+  };
+
+  const handlePauseSession = () => {
+    if (!activeQuestion) return;
+    const payload: PausedPracticeState = {
+      question: activeQuestion,
+      selectedOption,
+      writtenWork,
+      sessionItems,
+      flaggedIds: Array.from(flaggedIds),
+      examFilter,
+      subjectFilter,
+      savedAt: new Date().toISOString(),
+    };
+    try {
+      localStorage.setItem(pauseStorageKey, JSON.stringify(payload));
+      setPausedSession(payload);
+      pushToast('Practice session paused — resume anytime from Guided Practice.', 'success');
+    } catch {
+      pushToast('Paused in memory for this visit.', 'info');
+    }
+    setFocusMode(false);
+    setActiveQuestion(null);
+  };
+
+  const handleResumePausedSession = () => {
+    if (!pausedSession) return;
+    setActiveQuestion(pausedSession.question);
+    setSelectedOption(pausedSession.selectedOption);
+    setWrittenWork(pausedSession.writtenWork || '');
+    setSessionItems(pausedSession.sessionItems || []);
+    setFlaggedIds(new Set(pausedSession.flaggedIds || []));
+    setResult(null);
+    setRetryingCurrent(null);
+    setHintText(null);
+    setHintError(null);
+    startTimeRef.current = Date.now();
+    try {
+      localStorage.removeItem(pauseStorageKey);
+    } catch {
+      // ignore
+    }
+    setPausedSession(null);
+  };
+
+  const handleDiscardPausedSession = () => {
+    try {
+      localStorage.removeItem(pauseStorageKey);
+    } catch {
+      // ignore
+    }
+    setPausedSession(null);
+  };
+
+  const handleRetrySameQuestion = () => {
+    if (!activeQuestion) return;
+    const originalId = result?.attemptId ?? retryingCurrent?.originalAttemptId ?? null;
+    setRetryingCurrent({ originalAttemptId: originalId });
+    setResult(null);
+    setSelectedOption(null);
+    setWrittenWork('');
+    setIsGuess(false);
+    setHintText(null);
+    setHintError(null);
+    startTimeRef.current = Date.now();
+    pushToast('Retry mode active — your original first-attempt score stays unchanged.', 'info');
+  };
+
   const handleRequestHint = async () => {
     if (!activeQuestion || loadingHint || hintText) return;
     if (!isOnline) {
-      setHintError('Hints need an internet connection, or tap "I’m not sure yet" to see the full offline guide.');
+      setHintError('Hints need an internet connection, or tap "Skip & show worked guide" to see the full offline guide.');
       return;
     }
     setLoadingHint(true);
@@ -197,6 +380,7 @@ export const PracticeWorkspace: React.FC<PracticeWorkspaceProps> = ({
     setOfflineSavedMsg(null);
     setError(null);
     const timeSpentMs = Date.now() - startTimeRef.current;
+    const isRetryAttempt = Boolean(retryingCurrent);
     const idempotencyKey = `att-${userId}-${activeQuestion.id}-${Date.now()}-${Math.random()
       .toString(36)
       .slice(2, 7)}`;
@@ -205,9 +389,11 @@ export const PracticeWorkspace: React.FC<PracticeWorkspaceProps> = ({
       questionId: activeQuestion.id,
       selectedOption: skip ? null : selectedOption,
       writtenWork: activeQuestion.format === 'wassce_theory' ? writtenWork : null,
-      hintsUsed: 0,
+      hintsUsed: hintText ? 1 : 0,
       helpType: 'worked_steps',
-      isNewQuestion: !seenIds.has(activeQuestion.id),
+      isNewQuestion: !isRetryAttempt && !seenIds.has(activeQuestion.id),
+      isRetry: isRetryAttempt,
+      originalAttemptId: retryingCurrent?.originalAttemptId ?? null,
       attemptMode: skip ? 'skip' : isGuess ? 'reported_guess' : 'independent',
       sessionType: 'guided',
       timeSpentMs,
@@ -224,19 +410,35 @@ export const PracticeWorkspace: React.FC<PracticeWorkspaceProps> = ({
         queuedAt: new Date().toISOString(),
       });
       onOfflineQueued();
-      const localOutcome = skip
+      const localOutcome: 'correct' | 'incorrect' | 'skipped' = skip
         ? 'skipped'
         : selectedOption === activeQuestion.correctOption
           ? 'correct'
           : 'incorrect';
+      const selectedExp =
+        selectedOption && activeQuestion.optionExplanations[selectedOption]
+          ? activeQuestion.optionExplanations[selectedOption]
+          : null;
+      const isUnresolved = activeQuestion.conflictStatus === 'unresolved';
       setResult({
         outcome: localOutcome,
-        selectedExplanation:
-          selectedOption && activeQuestion.optionExplanations[selectedOption]
-            ? activeQuestion.optionExplanations[selectedOption]
-            : null,
+        isRetry: isRetryAttempt,
+        unresolved: isUnresolved,
+        selectedExplanation: selectedExp,
         twinQuestion: questions.find((q) => q.id === activeQuestion.twinQuestionId) || null,
       });
+      setSessionItems((prev) => [
+        ...prev,
+        {
+          questionId: activeQuestion.id,
+          subject: activeQuestion.subject,
+          topic: activeQuestion.topic,
+          outcome: localOutcome,
+          unresolved: isUnresolved,
+          isRetry: isRetryAttempt,
+          misconceptionLabel: selectedExp?.whereBroke || null,
+        },
+      ]);
       setOfflineSavedMsg(
         'Saved offline in IndexedDB with an idempotency key — it will sync once when you reconnect.'
       );
@@ -249,14 +451,25 @@ export const PracticeWorkspace: React.FC<PracticeWorkspaceProps> = ({
         method: 'POST',
         body: JSON.stringify(payload),
       });
+      const isUnresolved = Boolean(res.unresolved || activeQuestion.conflictStatus === 'unresolved');
       setResult(res);
-      setShowCorrectExplanation(res.outcome !== 'correct');
-      setDrillStats((prev) => ({
-        correct: prev.correct + (res.outcome === 'correct' ? 1 : 0),
-        total: prev.total + 1,
-      }));
+      setSessionItems((prev) => [
+        ...prev,
+        {
+          questionId: activeQuestion.id,
+          subject: activeQuestion.subject,
+          topic: activeQuestion.topic,
+          outcome: res.outcome,
+          unresolved: isUnresolved,
+          isRetry: isRetryAttempt,
+          misconceptionLabel:
+            res.outcome === 'incorrect'
+              ? res.selectedExplanation?.whereBroke || activeQuestion.topic
+              : null,
+        },
+      ]);
       setSeenIds((prev) => new Set(prev).add(activeQuestion.id));
-      if (res.outcome === 'incorrect') {
+      if (res.outcome === 'incorrect' && !isRetryAttempt) {
         setMissedIds((prev) => new Set(prev).add(activeQuestion.id));
       }
       onAttemptSaved();
@@ -278,45 +491,136 @@ export const PracticeWorkspace: React.FC<PracticeWorkspaceProps> = ({
     if (next) openQuestion(next);
   };
 
+  const liveSummary = buildSessionSummary({
+    sessionTitle:
+      subjectFilter !== 'all'
+        ? `${subjectFilter} Guided Practice`
+        : activeQuestion
+          ? `${activeQuestion.subject} Guided Practice`
+          : 'Guided Practice Session',
+    exam: examFilter !== 'all' ? examFilter : activeQuestion?.exam || 'UTME & WASSCE',
+    items: sessionItems,
+  });
+
   if (activeQuestion) {
     const isTheory = activeQuestion.format === 'wassce_theory';
+    const isSaved = savedIds.has(activeQuestion.id);
+    const isFlagged = flaggedIds.has(activeQuestion.id);
+    const completeness = formatCompletenessBadge(activeQuestion.completenessStatus);
+
     return (
       <div className="mx-auto max-w-3xl space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={() => {
-              setFocusMode(false);
-              setActiveQuestion(null);
-            }}
-            className="inline-flex min-h-[40px] items-center gap-1.5 text-sm font-semibold text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
-          >
-            <ArrowLeft className="h-4 w-4" />
-            Back to catalogue
-          </button>
-          <div className="flex flex-wrap items-center gap-3">
-            {drillStats.total > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setFocusMode(false);
+                setActiveQuestion(null);
+              }}
+              className="inline-flex min-h-[40px] items-center gap-1.5 text-sm font-semibold text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+            >
+              <ArrowLeft className="h-4 w-4" />
+              Back to catalogue
+            </button>
+            <button
+              type="button"
+              onClick={handlePauseSession}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-[#0B6E4F]"
+            >
+              <PauseCircle className="h-3.5 w-3.5 text-[#0B6E4F] dark:text-emerald-400" />
+              Pause &amp; resume later
+            </button>
+            <button
+              type="button"
+              onClick={() => setRefDrawerOpen(true)}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-[#0B6E4F] cursor-pointer"
+            >
+              <Atom className="h-3.5 w-3.5 text-[#0B6E4F] dark:text-emerald-400" />
+              Formulas &amp; Periodic Table
+            </button>
+            {sessionItems.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowSummaryModal(true)}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-slate-900 dark:bg-emerald-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 dark:hover:bg-emerald-600"
+              >
+                <ClipboardCheck className="h-3.5 w-3.5" />
+                Finish &amp; Summary ({liveSummary.correct}/{liveSummary.scoredDenominator})
+              </button>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5">
+            {sessionItems.length > 0 && (
               <span className="text-xs font-semibold text-slate-700 dark:text-slate-300 tabular-nums">
-                Session: {drillStats.correct}/{drillStats.total} correct
+                1st-attempt: {liveSummary.correct}/{liveSummary.scoredDenominator}
+                {liveSummary.retries > 0 ? ` · ${liveSummary.retries} retry` : ''}
               </span>
             )}
             <ReadingAndFocusToolbar />
           </div>
         </div>
 
+        {retryingCurrent && !result && (
+          <div className="flex items-center gap-2 rounded-xl border border-sky-200 dark:border-sky-800/70 bg-sky-50/80 dark:bg-sky-950/35 px-4 py-2.5 text-xs font-semibold text-sky-950 dark:text-sky-200">
+            <RotateCcw className="h-4 w-4 shrink-0 text-sky-700 dark:text-sky-400" />
+            Retry mode — practising the same question again will NOT alter your original first-attempt score.
+          </div>
+        )}
+
         <article
           key={activeQuestion.id}
           className="sy-enter rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 sm:p-8 shadow-xs"
         >
-          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-            <span className="font-semibold text-slate-800 dark:text-slate-200">{activeQuestion.subject}</span>
-            <span aria-hidden="true">·</span>
-            <span>{activeQuestion.topic}</span>
-            <span aria-hidden="true">·</span>
-            <span>{activeQuestion.exam}</span>
-            <span aria-hidden="true">·</span>
-            <span>{activeQuestion.sourceType.replace(/_/g, ' ')}</span>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-semibold text-slate-800 dark:text-slate-200">{activeQuestion.subject}</span>
+              <span aria-hidden="true">·</span>
+              <span>{activeQuestion.topic}</span>
+              <span aria-hidden="true">·</span>
+              <span>{activeQuestion.exam}</span>
+              <span aria-hidden="true">·</span>
+              <span className={`font-semibold ${completeness.tone}`}>{completeness.label}</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => handleToggleFlag(activeQuestion.id)}
+                className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors ${
+                  isFlagged
+                    ? 'border-amber-400 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200'
+                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:border-amber-400'
+                }`}
+              >
+                <Flag className="h-3.5 w-3.5" />
+                {isFlagged ? 'Flagged' : 'Flag'}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleToggleSaveQuestion(activeQuestion)}
+                className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors ${
+                  isSaved
+                    ? 'border-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 text-[#0B6E4F] dark:text-emerald-300'
+                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:border-[#0B6E4F]'
+                }`}
+              >
+                {isSaved ? <BookmarkCheck className="h-3.5 w-3.5" /> : <Bookmark className="h-3.5 w-3.5" />}
+                {isSaved ? 'Saved' : 'Save'}
+              </button>
+              <ReadAloudButton text={activeQuestion.stem} label="Read question aloud" />
+            </div>
           </div>
+
+          {activeQuestion.passageText && (
+            <div className="mt-4 rounded-xl border border-stone-200 dark:border-stone-700/80 bg-[#FAF9F6] dark:bg-slate-950/80 p-4">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#084C37] dark:text-emerald-400">
+                {activeQuestion.passageTitle || 'Linked Reading Passage'}
+              </p>
+              <blockquote className="mt-2 font-serif text-[15px] leading-relaxed text-stone-800 dark:text-stone-200">
+                &ldquo;{activeQuestion.passageText}&rdquo;
+              </blockquote>
+            </div>
+          )}
 
           <h1 className={`mt-4 font-semibold leading-snug text-slate-900 dark:text-slate-50 ${stemSizeClass}`}>
             <MathFormulaText text={activeQuestion.stem} />
@@ -486,36 +790,13 @@ export const PracticeWorkspace: React.FC<PracticeWorkspaceProps> = ({
             </p>
           )}
 
-          {result && result.outcome === 'correct' && !showCorrectExplanation && (
-            <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50 dark:bg-emerald-950/40 p-4">
-              <div className="flex items-center gap-2 text-sm font-semibold text-emerald-900 dark:text-emerald-200">
-                <CheckCircle2 className="h-5 w-5 text-[#0B6E4F] dark:text-emerald-400" />
-                Correct! Great independent work.
-              </div>
-              <div className="flex items-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => setShowCorrectExplanation(true)}
-                  className="min-h-[40px] text-xs font-semibold text-[#0B6E4F] dark:text-emerald-400 hover:underline"
-                >
-                  View five-part explanation
-                </button>
-                <button
-                  type="button"
-                  onClick={handleTryFresh}
-                  className="min-h-[40px] rounded-lg bg-[#0B6E4F] px-4 py-2 text-xs font-semibold text-white hover:bg-[#09593F]"
-                >
-                  Try a fresh question
-                </button>
-              </div>
-            </div>
-          )}
         </article>
 
-        {result && showCorrectExplanation && (
+        {result && (
           <FivePartExplanation
             question={activeQuestion}
             selectedOption={selectedOption}
+            writtenWork={result.attempt?.writtenWork ?? (isTheory ? writtenWork : null)}
             outcome={result.outcome}
             selectedExplanation={result.selectedExplanation}
             theoryReport={result.theoryReport}
@@ -527,8 +808,33 @@ export const PracticeWorkspace: React.FC<PracticeWorkspaceProps> = ({
               setSkillFilter(prereqSkillId);
               setActiveQuestion(null);
             }}
+            isRetry={Boolean(result.isRetry || retryingCurrent)}
+            onRetrySameQuestion={handleRetrySameQuestion}
+            isSaved={isSaved}
+            onToggleSaveQuestion={() => handleToggleSaveQuestion(activeQuestion)}
           />
         )}
+
+        {showSummaryModal && (
+          <SessionSummaryModal
+            title={
+              subjectFilter !== 'all'
+                ? `${subjectFilter} Guided Practice`
+                : `${activeQuestion.subject} Guided Practice`
+            }
+            summary={liveSummary}
+            onClose={() => setShowSummaryModal(false)}
+            onContinueStudying={() => {
+              setShowSummaryModal(false);
+              handleTryFresh();
+            }}
+          />
+        )}
+        <ReferenceDrawer
+          open={refDrawerOpen}
+          onClose={() => setRefDrawerOpen(false)}
+          defaultTab={defaultRefTab}
+        />
       </div>
     );
   }
@@ -540,14 +846,69 @@ export const PracticeWorkspace: React.FC<PracticeWorkspaceProps> = ({
         <div>
           <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-50">Guided Practice Catalogue</h1>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-            Untimed skill practice with immediate five-part explanations, Nigerian analogies, and
-            fresh twin questions.
+            Untimed skill practice with full 9-part answer reviews on every question, Nigerian analogies,
+            zoomable diagrams, and Original Practice twins.
           </p>
         </div>
-        <span className="font-mono text-xs font-semibold text-slate-600 dark:text-slate-400 tabular-nums">
-          {questions.length} verified item{questions.length === 1 ? '' : 's'} shown
-        </span>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setRefDrawerOpen(true)}
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-[#0B6E4F] cursor-pointer"
+          >
+            <Atom className="h-3.5 w-3.5 text-[#0B6E4F] dark:text-emerald-400" />
+            Formulas &amp; Periodic Table
+          </button>
+          {sessionItems.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowSummaryModal(true)}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#0B6E4F] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#09593F]"
+            >
+              <ClipboardCheck className="h-3.5 w-3.5" />
+              Session Summary ({liveSummary.correct}/{liveSummary.scoredDenominator})
+            </button>
+          )}
+          <span className="font-mono text-xs font-semibold text-slate-600 dark:text-slate-400 tabular-nums">
+            {questions.length} verified item{questions.length === 1 ? '' : 's'} shown
+          </span>
+        </div>
       </div>
+
+      {pausedSession && (
+        <div className="flex flex-col gap-3 rounded-2xl border border-emerald-300 dark:border-emerald-700 bg-emerald-50/75 dark:bg-emerald-950/35 p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="space-y-0.5">
+            <p className="text-xs font-bold uppercase tracking-wider text-[#0B6E4F] dark:text-emerald-400">
+              Paused Practice Session Saved
+            </p>
+            <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              {pausedSession.question.subject} · {pausedSession.question.topic} ({pausedSession.sessionItems.length}{' '}
+              item{pausedSession.sessionItems.length === 1 ? '' : 's'} completed so far)
+            </p>
+            <p className="text-xs text-slate-600 dark:text-slate-400 line-clamp-1">
+              {pausedSession.question.stem}
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleResumePausedSession}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#0B6E4F] px-4 py-2 text-xs font-semibold text-white hover:bg-[#09593F]"
+            >
+              <PlayCircle className="h-4 w-4" />
+              Resume session
+            </button>
+            <button
+              type="button"
+              onClick={handleDiscardPausedSession}
+              className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Discard
+            </button>
+          </div>
+        </div>
+      )}
 
       {usingOfflinePack && (
         <div className="rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/40 px-4 py-2.5 text-xs font-medium text-amber-950 dark:text-amber-200 flex items-center gap-2">
@@ -687,6 +1048,7 @@ export const PracticeWorkspace: React.FC<PracticeWorkspaceProps> = ({
           {questions.map((q) => {
             const isMissed = missedIds.has(q.id);
             const isSeen = seenIds.has(q.id);
+            const isSaved = savedIds.has(q.id);
             return (
               <div
                 key={q.id}
@@ -701,6 +1063,12 @@ export const PracticeWorkspace: React.FC<PracticeWorkspaceProps> = ({
                     <span>{q.exam}</span>
                     <span aria-hidden="true">·</span>
                     <span>{q.format.replace(/_/g, ' ')}</span>
+                    {isSaved && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-semibold text-[#0B6E4F] dark:text-emerald-400">Saved</span>
+                      </>
+                    )}
                     {isMissed && (
                       <>
                         <span aria-hidden="true">·</span>
@@ -745,6 +1113,19 @@ export const PracticeWorkspace: React.FC<PracticeWorkspaceProps> = ({
           )}
         </div>
       )}
+
+      {showSummaryModal && (
+        <SessionSummaryModal
+          title={subjectFilter !== 'all' ? `${subjectFilter} Guided Practice` : 'Guided Practice Session'}
+          summary={liveSummary}
+          onClose={() => setShowSummaryModal(false)}
+        />
+      )}
+      <ReferenceDrawer
+        open={refDrawerOpen}
+        onClose={() => setRefDrawerOpen(false)}
+        defaultTab={defaultRefTab}
+      />
     </div>
   );
 };

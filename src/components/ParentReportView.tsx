@@ -4,12 +4,15 @@ import {
   ArrowLeft,
   BarChart3,
   CheckCircle2,
+  Download,
   Flame,
   Moon,
   Printer,
   ShieldCheck,
   Sun,
 } from 'lucide-react';
+import { resolveApiUrl } from '../lib/api';
+import { downloadPrintableSheet } from '../lib/printableExport';
 import { useUiPreferences } from '../lib/uiPreferences';
 
 interface ParentReportViewProps {
@@ -78,7 +81,7 @@ export const ParentReportView: React.FC<ParentReportViewProps> = ({ token, onExi
     let active = true;
     setLoading(true);
     setError(null);
-    fetch(`/api/public/parent-report/${encodeURIComponent(token)}`, {
+    fetch(resolveApiUrl(`/api/public/parent-report/${encodeURIComponent(token)}`), {
       headers: { Accept: 'application/json' },
     })
       .then(async (res) => {
@@ -140,14 +143,59 @@ export const ParentReportView: React.FC<ParentReportViewProps> = ({ token, onExi
               {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
             {data && (
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-[#0B6E4F] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#09593F] whitespace-nowrap"
-              >
-                <Printer className="h-4 w-4" />
-                Print / Save PDF
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadPrintableSheet({
+                      filename: `smartyou-parent-report-${data.student.firstName}`,
+                      title: `${data.student.firstName}'s Weekly Readiness Report`,
+                      subtitle: `${data.reportLabel} · Exams: ${data.student.exams.join(' & ')} · Target UTME: ${data.student.utmeTarget}/400`,
+                      sections: [
+                        {
+                          heading: 'Weekly Study Summary',
+                          body: `First-attempt accuracy: ${data.summary.firstAttemptAccuracyLabel}\nActive study days (14d): ${data.summary.activeDays14d}/14\nDaily goal: ${data.student.dailyMinutesGoal} mins/day`,
+                        },
+                        {
+                          heading: 'Subjects Enrolled',
+                          body: data.student.subjects.join(', '),
+                        },
+                        {
+                          heading: 'Subject Mastery Breakdown',
+                          body: data.subjectMasteryBars
+                            .map((b) => {
+                              const pct = b.totalSkills > 0 ? Math.round(((b.mastered + b.strong) / b.totalSkills) * 100) : 0;
+                              return `${b.subject}: ${b.mastered} mastered, ${b.strong} strong, ${b.developing} developing (${pct}% ready of ${b.totalSkills} skills)`;
+                            })
+                            .join('\n'),
+                          mono: true,
+                        },
+                        {
+                          heading: 'Top Priority Focus Areas',
+                          body:
+                            data.topFocusAreas.length > 0
+                              ? data.topFocusAreas
+                                  .map((f) => `${f.subject} — ${f.skillName}: ${f.label} (${f.count}x)`)
+                                  .join('\n')
+                              : 'On track across all checked topics.',
+                        },
+                      ],
+                    })
+                  }
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:border-slate-300 whitespace-nowrap"
+                >
+                  <Download className="h-4 w-4" />
+                  Download
+                </button>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-[#0B6E4F] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#09593F] whitespace-nowrap"
+                >
+                  <Printer className="h-4 w-4" />
+                  Print / Save PDF
+                </button>
+              </>
             )}
           </div>
         </div>

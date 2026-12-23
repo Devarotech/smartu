@@ -208,6 +208,38 @@ async function subscribeSocketToDuel(ws: AuthedSocket, duelId: number): Promise<
   });
 }
 
+function isAllowedWsOrigin(request: http.IncomingMessage): boolean {
+  const origin = request.headers.origin;
+  if (!origin) return true; // Non-browser / direct clients
+  let originUrl: URL;
+  try {
+    originUrl = new URL(origin);
+  } catch {
+    return false;
+  }
+  const requestHost =
+    ((request.headers['x-forwarded-host'] as string | undefined) || request.headers.host || '')
+      .split(',')[0]
+      .trim();
+  if (requestHost && originUrl.host === requestHost) {
+    return true;
+  }
+  const configured = (process.env.FRONTEND_ORIGIN || '')
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean);
+  for (const entry of configured) {
+    try {
+      if (new URL(entry).origin === originUrl.origin) {
+        return true;
+      }
+    } catch {
+      // Ignore malformed entry
+    }
+  }
+  return false;
+}
+
 export function attachDuelRealtimeServer(httpServer: http.Server): WebSocketServer {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 4096 });
 
@@ -216,6 +248,11 @@ export function attachDuelRealtimeServer(httpServer: http.Server): WebSocketServ
       const url = new URL(request.url || '/', 'http://localhost');
       if (url.pathname !== '/ws/duels') {
         return; // Let other handlers ignore or close
+      }
+      if (!isAllowedWsOrigin(request)) {
+        socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+        socket.destroy();
+        return;
       }
 
       wss.handleUpgrade(request, socket, head, (ws) => {

@@ -7,18 +7,25 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  Copy,
   Download,
+  Headphones,
+  MessageCircle,
   Play,
   School,
+  Share2,
   ShieldCheck,
   SlidersHorizontal,
   Timer,
   Trash2,
+  Trophy,
+  Users,
   X,
 } from 'lucide-react';
 import { apiFetch } from '../lib/api';
 import { useUiPreferences } from '../lib/uiPreferences';
 import { HomeDashboardSkeleton } from './UiPrimitives';
+import { ShareScoreCardModal } from './ShareScoreCardModal';
 import {
   listOfflineStudyPacksForUser,
   removeOfflineStudyPack,
@@ -28,10 +35,12 @@ import {
 
 interface HomeDashboardProps {
   userId: number;
+  userFirstName?: string;
   profile: any;
   onStartPlan: (skillId: string | null) => void;
   onReviewMistakes: () => void;
   onOpenCatalogue: () => void;
+  onOpenHubSection?: (section: 'papers' | 'essays' | 'labs' | 'passages' | 'weekly' | 'audio_drill') => void;
   onStartMock: () => void;
   onResumeDiagnostic: () => void;
   onProfileUpdated: (profile: any) => void;
@@ -39,10 +48,12 @@ interface HomeDashboardProps {
 
 export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   userId,
+  userFirstName,
   profile,
   onStartPlan,
   onReviewMistakes,
   onOpenCatalogue,
+  onOpenHubSection,
   onStartMock,
   onResumeDiagnostic,
   onProfileUpdated,
@@ -58,6 +69,14 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   const [showEvidence, setShowEvidence] = useState(false);
   const [showClassroomDrawer, setShowClassroomDrawer] = useState(false);
   const [showCoverageDrawer, setShowCoverageDrawer] = useState(false);
+  const [showSquadDrawer, setShowSquadDrawer] = useState(false);
+  const [showReadinessCard, setShowReadinessCard] = useState(false);
+  const [referralData, setReferralData] = useState<{
+    referralCode: string;
+    invitedCount: number;
+    invitedClassmates: Array<{ firstName: string; joinedAt: string }>;
+  } | null>(null);
+  const [copiedRefLink, setCopiedRefLink] = useState(false);
   const [dailyMinutes, setDailyMinutes] = useState<number>(profile?.dailyMinutes || 20);
   const [savingTime, setSavingTime] = useState(false);
   const [classroomData, setClassroomData] = useState<{ classrooms: any[]; assignments: any[] }>({
@@ -195,15 +214,19 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     setLoading(true);
     setError(null);
     try {
-      const [bRes, cRes, clsRes, ttRes] = await Promise.all([
+      const [bRes, cRes, clsRes, ttRes, refRes] = await Promise.all([
         apiFetch('/api/briefing'),
         apiFetch('/api/coverage'),
         apiFetch('/api/classrooms').catch(() => ({ classrooms: [], assignments: [] })),
         apiFetch('/api/timetable').catch(() => null),
+        apiFetch('/api/referrals/me').catch(() => null),
       ]);
       setBriefingData(bRes);
       setCoverage(cRes);
       setTimetable(ttRes);
+      if (refRes?.referralCode) {
+        setReferralData(refRes);
+      }
       if (ttRes?.weekPlan?.length > 0) {
         const todayEntry = ttRes.weekPlan.find((d: any) => d.isToday) || ttRes.weekPlan[0];
         setSelectedDayIso((prev) =>
@@ -320,535 +343,816 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     return 'Review due cards';
   };
 
+  const [resumableSession, setResumableSession] = useState<{
+    kind: 'practice' | 'paper';
+    title: string;
+    detail: string;
+    skillId?: string | null;
+  } | null>(null);
+
+  useEffect(() => {
+    try {
+      const practiceRaw = localStorage.getItem(`smartyou_paused_practice_v1_${userId}`);
+      if (practiceRaw) {
+        const parsed = JSON.parse(practiceRaw);
+        if (parsed?.question?.subject) {
+          setResumableSession({
+            kind: 'practice',
+            title: `${parsed.question.subject} · ${parsed.question.topic || 'Guided Practice'}`,
+            detail: `${parsed.sessionItems?.length || 0} item(s) completed · pick up right where you paused`,
+            skillId: parsed.question.skillId || null,
+          });
+          return;
+        }
+      }
+      const paperRaw = localStorage.getItem('smartyou_paused_paper_v1');
+      if (paperRaw) {
+        const parsed = JSON.parse(paperRaw);
+        if (parsed?.studyPaper?.questions?.length > 0) {
+          setResumableSession({
+            kind: 'paper',
+            title: `${parsed.studyPaper.subject} · ${parsed.studyPaper.exam} ${parsed.studyPaper.year}`,
+            detail: `Question ${(parsed.studyIdx || 0) + 1} of ${parsed.studyPaper.questions.length} saved`,
+          });
+          return;
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [userId]);
+
+  const handleExportTimetableIcs = () => {
+    const days = timetable?.weekPlan || [];
+    if (!Array.isArray(days) || days.length === 0) return;
+    const escapeIcs = (val: string) =>
+      String(val || '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n');
+
+    const lines: string[] = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//SmartYou//WAEC JAMB Study Timetable//EN',
+      'CALSCALE:GREGORIAN',
+      'METHOD:PUBLISH',
+    ];
+    for (const day of days) {
+      const ymd = String(day.dateIso || '').replace(/-/g, '');
+      if (ymd.length !== 8) continue;
+      const mins = Math.max(15, Number(day.minutes) || dailyMinutes || 20);
+      const startHour = 18;
+      const endTotalMin = startHour * 60 + mins;
+      const endH = String(Math.floor(endTotalMin / 60)).padStart(2, '0');
+      const endM = String(endTotalMin % 60).padStart(2, '0');
+      lines.push(
+        'BEGIN:VEVENT',
+        `UID:smartyou-${ymd}-${userId}@smartyou.ng`,
+        `DTSTART:${ymd}T180000`,
+        `DTEND:${ymd}T${endH}${endM}00`,
+        `SUMMARY:${escapeIcs(`SmartYou Study: ${day.title || day.focusLabel}`)}`,
+        `DESCRIPTION:${escapeIcs(`${day.rationale || 'Daily WAEC & JAMB revision block'} (${mins} mins)`)}`,
+        'BEGIN:VALARM',
+        'TRIGGER:-PT15M',
+        'ACTION:DISPLAY',
+        'DESCRIPTION:Time for your SmartYou WAEC/JAMB study session',
+        'END:VALARM',
+        'END:VEVENT'
+      );
+    }
+    lines.push('END:VCALENDAR');
+    const blob = new Blob([lines.join('\r\n')], { type: 'text/calendar;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'smartyou-7day-study-timetable.ics';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    pushToast('Downloaded your 7-day study timetable (.ics) — open it to add phone calendar reminders.', 'success');
+  };
+
+  const primaryCountdown =
+    (timetable?.countdowns || []).find((cd: any) => cd.daysRemaining !== null && cd.daysRemaining >= 0) ||
+    (timetable?.countdowns || [])[0] ||
+    null;
+
+  const todayDisplay = new Date().toLocaleDateString('en-NG', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+  });
+
+  const readinessHeadline = briefingData?.utmeEstimate?.hasEnoughEvidence
+    ? briefingData.utmeEstimate.label
+    : `${briefingData?.summary?.masteredOrStrongCount ?? 0} topics strong`;
+
   return (
-    <div className="space-y-6 sy-enter">
-      {/* 1. FOCAL ANCHOR HERO: Greeting + Exam Countdown + Today's Study Plan */}
-      <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-8 shadow-xs">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-          <div className="space-y-1">
-            <p className="text-xs font-semibold text-[#0B6E4F] dark:text-emerald-400">
-              Today’s Study Plan · {profile?.timezone || 'Africa/Lagos'}
-            </p>
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-50 sm:text-3xl">
-              {briefing?.greeting || 'Welcome back.'}
-            </h1>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300">
-              <Clock className="h-4 w-4 text-slate-400 dark:text-slate-500" />
-              <label htmlFor="home-daily-mins" className="sr-only">
-                Study session duration
-              </label>
-              <select
-                id="home-daily-mins"
-                value={dailyMinutes}
-                disabled={savingTime}
-                onChange={(e) => handleChangeMinutes(Number(e.target.value))}
-                className="min-h-[40px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100 tabular-nums"
-              >
-                {[15, 20, 30, 45, 60].map((m) => (
-                  <option key={m} value={m}>
-                    {m} min today
-                  </option>
-                ))}
-              </select>
-            </div>
-            <button
-              type="button"
-              onClick={() => (editingProfile ? setEditingProfile(false) : openProfileEditor())}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:border-[#0B6E4F] dark:hover:border-emerald-500"
-            >
-              {editingProfile ? (
-                <X className="h-3.5 w-3.5" />
-              ) : (
-                <SlidersHorizontal className="h-3.5 w-3.5 text-[#0B6E4F] dark:text-emerald-400" />
-              )}
-              {editingProfile ? 'Close targets' : 'Targets & dates'}
-            </button>
-          </div>
-        </div>
-
-        {/* Inline Exam Countdown & Target Strip */}
-        <div className="mt-4 flex flex-wrap items-center gap-2.5 border-y border-slate-100 dark:border-slate-800 py-3 text-xs">
-          <div className="flex items-center gap-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 px-3 py-1.5">
-            <span className="text-slate-500 dark:text-slate-400">UTME target</span>
-            <span className="font-mono font-bold text-slate-900 dark:text-slate-100 tabular-nums">
-              {profile?.utmeTarget || 300}/400
+    <div className="space-y-7 sy-enter">
+      {/* 0. 1-TAP RESUME LAST STUDY SESSION BANNER */}
+      {resumableSession && (
+        <div className="rounded-2xl border border-[#084C37]/20 bg-[#084C37]/[0.05] px-5 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 dark:border-emerald-400/20 dark:bg-emerald-950/30">
+          <div className="flex items-start gap-3">
+            <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#084C37] text-white dark:bg-emerald-600">
+              <Play className="h-3.5 w-3.5" />
             </span>
-          </div>
-          <div className="flex items-center gap-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 px-3 py-1.5">
-            <span className="text-slate-500 dark:text-slate-400">Focus</span>
-            <span className="font-semibold text-slate-900 dark:text-slate-100">
-              {(profile?.exams || ['UTME']).join(' + ')} · {(profile?.subjects || []).length} subjects
-            </span>
-          </div>
-          {(timetable?.countdowns || []).map((cd: any) => (
-            <div
-              key={cd.exam}
-              className={`flex items-center gap-2 rounded-lg border px-3 py-1.5 ${
-                cd.urgency === 'urgent'
-                  ? 'border-amber-300 dark:border-amber-700/70 bg-amber-50 dark:bg-amber-950/40 text-amber-950 dark:text-amber-200'
-                  : cd.urgency === 'unset'
-                    ? 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300'
-                    : 'border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-950 dark:text-emerald-200'
-              }`}
-            >
-              <span className="font-semibold">{cd.exam}</span>
-              <span className="font-mono font-bold tabular-nums">
-                {cd.daysRemaining !== null && cd.daysRemaining >= 0
-                  ? `${cd.daysRemaining}d left`
-                  : cd.statusLabel}
-              </span>
+            <div>
+              <p className="font-display text-xs italic text-[#084C37] dark:text-[#D4AF6A]">
+                Continue where you paused
+              </p>
+              <p className="text-sm font-semibold text-stone-950 dark:text-stone-50">
+                {resumableSession.title}
+              </p>
+              <p className="text-xs text-stone-600 dark:text-stone-300">
+                {resumableSession.detail}
+              </p>
             </div>
-          ))}
-        </div>
-
-        {/* Inline Target & Subjects Editor */}
-        {editingProfile && (
-          <form
-            onSubmit={handleSaveProfileSettings}
-            className="mt-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/50 p-4 sm:p-5 space-y-4 sy-enter"
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              if (resumableSession.kind === 'practice') {
+                onStartPlan(resumableSession.skillId || null);
+              } else {
+                onOpenCatalogue();
+              }
+            }}
+            className="min-h-[42px] px-4 py-2 rounded-lg bg-[#084C37] hover:bg-[#063A2A] dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
           >
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-              <div className="space-y-1.5">
-                <span className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                  Target exams
-                </span>
-                <div className="flex flex-wrap gap-2">
-                  {(['UTME', 'WASSCE'] as const).map((ex) => {
-                    const active = editExams.includes(ex);
-                    return (
-                      <button
-                        key={ex}
-                        type="button"
-                        onClick={() => toggleEditExam(ex)}
-                        className={`min-h-[40px] rounded-lg border px-3.5 py-1.5 text-xs font-semibold ${
-                          active
-                            ? 'border-[#0B6E4F] bg-emerald-50 dark:bg-emerald-950/50 text-[#0B6E4F] dark:text-emerald-300'
-                            : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300'
-                        }`}
-                      >
-                        {ex}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+            Resume session
+            <ArrowRight className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
 
-              <label className="block space-y-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
-                <span>UTME score target (180–400)</span>
-                <input
-                  type="number"
-                  min={180}
-                  max={400}
-                  value={editUtmeTarget}
-                  onChange={(e) => setEditUtmeTarget(Number(e.target.value))}
-                  className="min-h-[40px] w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 font-mono text-sm text-slate-900 dark:text-slate-100 tabular-nums"
-                />
-              </label>
+      {/* 1. EDITORIAL EXECUTIVE MASTHEAD (Directly on warm canvas — zero outer box clutter) */}
+      <header className="flex flex-col gap-4 border-b border-stone-200/90 pb-6 sm:flex-row sm:items-end sm:justify-between dark:border-white/[0.08]">
+        <div className="space-y-1.5">
+          <p className="font-display text-sm italic text-[#084C37] dark:text-[#D4AF6A]">
+            {todayDisplay} · {profile?.timezone || 'Africa/Lagos'}
+          </p>
+          <h1 className="font-display text-3xl font-semibold tracking-[-0.02em] text-stone-950 sm:text-[38px] sm:leading-[1.1] dark:text-stone-50">
+            {briefing?.greeting || 'Welcome back.'}
+          </h1>
+        </div>
 
-              <div className="grid grid-cols-2 gap-2">
-                <label className="block space-y-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
-                  <span>UTME date</span>
-                  <input
-                    type="date"
-                    value={editUtmeDate}
-                    onChange={(e) => setEditUtmeDate(e.target.value)}
-                    className="min-h-[40px] w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 text-xs text-slate-900 dark:text-slate-100"
-                  />
-                </label>
-                <label className="block space-y-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
-                  <span>WASSCE date</span>
-                  <input
-                    type="date"
-                    value={editWassceDate}
-                    onChange={(e) => setEditWassceDate(e.target.value)}
-                    className="min-h-[40px] w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 text-xs text-slate-900 dark:text-slate-100"
-                  />
-                </label>
-              </div>
-            </div>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex items-center gap-1.5 text-xs text-stone-600 dark:text-stone-300">
+            <Clock className="h-4 w-4 text-stone-400 dark:text-stone-500" />
+            <label htmlFor="home-daily-mins" className="sr-only">
+              Study session duration
+            </label>
+            <select
+              id="home-daily-mins"
+              value={dailyMinutes}
+              disabled={savingTime}
+              onChange={(e) => handleChangeMinutes(Number(e.target.value))}
+              className="min-h-[40px] rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-semibold text-stone-800 tabular-nums transition-colors hover:border-stone-400 focus:border-[#084C37] focus:outline-none dark:border-white/15 dark:bg-[#11161B] dark:text-stone-100"
+            >
+              {[15, 20, 30, 45, 60].map((m) => (
+                <option key={m} value={m}>
+                  {m} min today
+                </option>
+              ))}
+            </select>
+          </div>
+          <button
+            type="button"
+            onClick={() => (editingProfile ? setEditingProfile(false) : openProfileEditor())}
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-stone-800 whitespace-nowrap transition-colors hover:border-[#084C37] hover:text-[#084C37] dark:border-white/15 dark:bg-[#11161B] dark:text-stone-100 dark:hover:border-emerald-400 dark:hover:text-emerald-300"
+          >
+            {editingProfile ? (
+              <X className="h-3.5 w-3.5" />
+            ) : (
+              <SlidersHorizontal className="h-3.5 w-3.5 text-[#084C37] dark:text-emerald-400" />
+            )}
+            {editingProfile ? 'Close targets' : 'Targets & dates'}
+          </button>
+        </div>
+      </header>
 
-            <div className="space-y-2 border-t border-slate-200/80 dark:border-slate-700 pt-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-                  Your study subjects ({editSubjects.length} selected)
-                </span>
-                <span className="text-xs text-slate-500 dark:text-slate-400">
-                  Curated flashcards sync automatically for every subject you pick.
-                </span>
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {(
-                  coverage?.coveredSubjects?.map((s: any) => s.subject) || [
-                    'Use of English',
-                    'Mathematics',
-                    'Physics',
-                    'Chemistry',
-                    'Biology',
-                    'Economics',
-                    'Government',
-                    'Literature-in-English',
-                    'Agricultural Science',
-                    'Financial Accounting',
-                    'Commerce',
-                    'Civic Education',
-                    'Further Mathematics',
-                    'Christian Religious Studies',
-                    'Geography',
-                    'Islamic Religious Studies',
-                    'Computer Studies',
-                  ]
-                ).map((subj: string) => {
-                  const active = editSubjects.includes(subj);
-                  const locked = editExams.includes('UTME') && subj === 'Use of English';
+      {/* Inline Target & Subjects Editor (opens seamlessly beneath masthead) */}
+      {editingProfile && (
+        <form
+          onSubmit={handleSaveProfileSettings}
+          className="rounded-2xl border border-stone-200/90 bg-white p-5 sm:p-6 space-y-4 sy-enter dark:border-white/[0.08] dark:bg-[#11161B]"
+        >
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div className="space-y-1.5">
+              <span className="block text-xs font-semibold text-stone-700 dark:text-stone-200">
+                Target exams
+              </span>
+              <div className="flex flex-wrap gap-2">
+                {(['UTME', 'WASSCE'] as const).map((ex) => {
+                  const active = editExams.includes(ex);
                   return (
                     <button
-                      key={subj}
+                      key={ex}
                       type="button"
-                      disabled={locked}
-                      onClick={() => toggleEditSubject(subj)}
-                      className={`min-h-[36px] rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors ${
+                      onClick={() => toggleEditExam(ex)}
+                      className={`min-h-[40px] rounded-lg border px-3.5 py-1.5 text-xs font-semibold transition-colors ${
                         active
-                          ? 'border-[#0B6E4F] bg-emerald-50 dark:bg-emerald-950/50 text-[#0B6E4F] dark:text-emerald-300'
-                          : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
-                      } ${locked ? 'cursor-default opacity-90' : ''}`}
+                          ? 'border-[#084C37] bg-[#084C37]/10 text-[#084C37] dark:border-emerald-400 dark:bg-emerald-950/50 dark:text-emerald-300'
+                          : 'border-stone-200 bg-white text-stone-700 dark:border-white/10 dark:bg-[#0A0D10] dark:text-stone-300'
+                      }`}
                     >
-                      {subj}
-                      {locked ? ' (Required)' : ''}
+                      {ex}
                     </button>
                   );
                 })}
               </div>
             </div>
 
-            <div className="flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setEditingProfile(false)}
-                className="min-h-[40px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={savingProfile}
-                className="min-h-[40px] rounded-lg bg-[#0B6E4F] px-5 py-2 text-xs font-semibold text-white hover:bg-[#09593F] disabled:opacity-60"
-              >
-                {savingProfile ? 'Saving...' : 'Save study settings'}
-              </button>
-            </div>
-          </form>
-        )}
+            <label className="block space-y-1.5 text-xs font-semibold text-stone-700 dark:text-stone-200">
+              <span>UTME score target (180–400)</span>
+              <input
+                type="number"
+                min={180}
+                max={400}
+                value={editUtmeTarget}
+                onChange={(e) => setEditUtmeTarget(Number(e.target.value))}
+                className="min-h-[40px] w-full rounded-lg border border-stone-300 bg-white px-3 font-mono text-sm text-stone-900 tabular-nums focus:border-[#084C37] focus:outline-none dark:border-white/15 dark:bg-[#0A0D10] dark:text-stone-100"
+              />
+            </label>
 
-        {/* Saved-Record Briefing Summary */}
-        <div className="mt-5 space-y-2 text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
-          <p>{briefing?.practisedSummary}</p>
-          <p className="font-medium text-slate-900 dark:text-slate-100">{briefing?.gotRightSummary}</p>
-          {briefing?.errorPatternSummary && (
-            <p className="rounded-xl border border-amber-200 dark:border-amber-800/60 bg-amber-50 dark:bg-amber-950/35 px-4 py-3 text-sm font-medium text-amber-950 dark:text-amber-200">
-              {briefing.errorPatternSummary}
-            </p>
-          )}
-        </div>
-
-        {/* Interrupted diagnostic OR Today's 3-Part Plan */}
-        {briefing?.resumeDiagnostic ? (
-          <div className="mt-6 rounded-xl border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50 dark:bg-emerald-950/35 p-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                Resume your first check
-              </h2>
-              <p className="mt-0.5 text-xs text-slate-700 dark:text-slate-300 tabular-nums">
-                {briefing.diagnosticProgress?.answered} of {briefing.diagnosticProgress?.total}{' '}
-                questions completed. Pick up right where you paused.
-              </p>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="block space-y-1.5 text-xs font-semibold text-stone-700 dark:text-stone-200">
+                <span>UTME date</span>
+                <input
+                  type="date"
+                  value={editUtmeDate}
+                  onChange={(e) => setEditUtmeDate(e.target.value)}
+                  className="min-h-[40px] w-full rounded-lg border border-stone-300 bg-white px-2 text-xs text-stone-900 focus:border-[#084C37] focus:outline-none dark:border-white/15 dark:bg-[#0A0D10] dark:text-stone-100"
+                />
+              </label>
+              <label className="block space-y-1.5 text-xs font-semibold text-stone-700 dark:text-stone-200">
+                <span>WASSCE date</span>
+                <input
+                  type="date"
+                  value={editWassceDate}
+                  onChange={(e) => setEditWassceDate(e.target.value)}
+                  className="min-h-[40px] w-full rounded-lg border border-stone-300 bg-white px-2 text-xs text-stone-900 focus:border-[#084C37] focus:outline-none dark:border-white/15 dark:bg-[#0A0D10] dark:text-stone-100"
+                />
+              </label>
             </div>
+          </div>
+
+          <div className="space-y-2 border-t border-stone-200/80 pt-3 dark:border-white/[0.08]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-stone-700 dark:text-stone-200">
+                Your study subjects ({editSubjects.length} selected)
+              </span>
+              <span className="text-xs text-stone-500 dark:text-stone-400">
+                Curated flashcards sync automatically for every subject you pick.
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {(
+                coverage?.coveredSubjects?.map((s: any) => s.subject) || [
+                  'Use of English',
+                  'Mathematics',
+                  'Physics',
+                  'Chemistry',
+                  'Biology',
+                  'Economics',
+                  'Government',
+                  'Literature-in-English',
+                  'Agricultural Science',
+                  'Financial Accounting',
+                  'Commerce',
+                  'Civic Education',
+                  'Further Mathematics',
+                  'Christian Religious Studies',
+                  'Geography',
+                  'Islamic Religious Studies',
+                  'Computer Studies',
+                ]
+              ).map((subj: string) => {
+                const active = editSubjects.includes(subj);
+                const locked = editExams.includes('UTME') && subj === 'Use of English';
+                return (
+                  <button
+                    key={subj}
+                    type="button"
+                    disabled={locked}
+                    onClick={() => toggleEditSubject(subj)}
+                    className={`min-h-[36px] rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
+                      active
+                        ? 'border-[#084C37] bg-[#084C37] text-white dark:border-emerald-500 dark:bg-emerald-600'
+                        : 'border-stone-200 bg-[#FAF9F6] text-stone-700 hover:border-stone-300 dark:border-white/10 dark:bg-[#0A0D10] dark:text-stone-300'
+                    } ${locked ? 'cursor-default opacity-90' : ''}`}
+                  >
+                    {subj}
+                    {locked ? ' (Required)' : ''}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="flex items-center justify-end gap-2">
             <button
               type="button"
-              onClick={onResumeDiagnostic}
-              className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-[#0B6E4F] px-6 py-3 text-sm font-semibold text-white hover:bg-[#09593F]"
+              onClick={() => setEditingProfile(false)}
+              className="min-h-[40px] rounded-lg border border-stone-300 bg-white px-4 py-2 text-xs font-semibold text-stone-700 dark:border-white/15 dark:bg-[#0A0D10] dark:text-stone-200"
             >
-              <Play className="h-4 w-4" />
-              Resume first check
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={savingProfile}
+              className="min-h-[40px] rounded-lg bg-[#084C37] px-5 py-2 text-xs font-semibold text-white hover:bg-[#063A2A] disabled:opacity-60 dark:bg-emerald-600 dark:hover:bg-emerald-500"
+            >
+              {savingProfile ? 'Saving...' : 'Save study settings'}
             </button>
           </div>
-        ) : (
-          <>
-            <div className="mt-5 grid grid-cols-1 gap-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-800/60 p-4 sm:grid-cols-3">
+        </form>
+      )}
+
+      {/* 2. ARCHITECTURAL 4-COLUMN READINESS LEDGER (Single Elevation · Zero Nested Chips) */}
+      <section
+        aria-label="Exam readiness summary"
+        className="overflow-hidden rounded-2xl border border-stone-200/90 bg-white dark:border-white/[0.08] dark:bg-[#11161B]"
+      >
+        <div className="grid grid-cols-2 divide-x divide-y divide-stone-200/80 lg:grid-cols-4 lg:divide-y-0 dark:divide-white/[0.08]">
+          {/* Metric 1: Projected Readiness */}
+          <div className="p-5 sm:p-6">
+            <p className="text-xs font-medium text-stone-500 dark:text-stone-400">
+              Current readiness
+            </p>
+            <p className="mt-2 font-display text-2xl font-semibold text-[#084C37] tabular-nums sm:text-[26px] dark:text-emerald-300">
+              {readinessHeadline}
+            </p>
+            <p className="mt-1 text-xs text-stone-500 tabular-nums dark:text-stone-400">
+              UTME target {profile?.utmeTarget || 300}/400 · {(profile?.exams || ['UTME']).join(' + ')}
+            </p>
+          </div>
+
+          {/* Metric 2: Exam Countdown */}
+          <div className="p-5 sm:p-6">
+            <p className="text-xs font-medium text-stone-500 dark:text-stone-400">
+              {primaryCountdown ? `${primaryCountdown.exam} countdown` : 'Exam schedule'}
+            </p>
+            <p
+              className={`mt-2 font-display text-2xl font-semibold tabular-nums sm:text-[26px] ${
+                primaryCountdown?.urgency === 'urgent'
+                  ? 'text-amber-700 dark:text-amber-400'
+                  : 'text-stone-950 dark:text-stone-50'
+              }`}
+            >
+              {primaryCountdown && primaryCountdown.daysRemaining !== null && primaryCountdown.daysRemaining >= 0
+                ? `${primaryCountdown.daysRemaining} days`
+                : primaryCountdown?.statusLabel || 'Set dates'}
+            </p>
+            <p className="mt-1 text-xs text-stone-500 dark:text-stone-400">
+              {(timetable?.countdowns || []).length > 1
+                ? (timetable.countdowns as any[])
+                    .map((c) =>
+                      c.daysRemaining !== null && c.daysRemaining >= 0
+                        ? `${c.exam}: ${c.daysRemaining}d`
+                        : `${c.exam}: ${c.statusLabel}`
+                    )
+                    .join(' · ')
+                : `${(profile?.subjects || []).length} registered subjects`}
+            </p>
+          </div>
+
+          {/* Metric 3: Priority Skill (Direct Action) */}
+          <button
+            type="button"
+            onClick={() => onStartPlan(plan?.prioritySkillId || null)}
+            className="group p-5 sm:p-6 text-left transition-colors hover:bg-[#FAF9F6] dark:hover:bg-white/[0.03]"
+          >
+            <p className="text-xs font-medium text-stone-500 dark:text-stone-400">
+              Next priority topic
+            </p>
+            <p className="mt-2 truncate font-display text-lg font-semibold text-stone-950 transition-colors group-hover:text-[#084C37] sm:text-xl dark:text-stone-50 dark:group-hover:text-emerald-300">
+              {plan?.prioritySkillName || 'Choose a skill'}
+            </p>
+            <p className="mt-1 text-xs text-stone-500 dark:text-stone-400">
+              {plan?.prioritySubject ? `${plan.prioritySubject} · Tap to drill` : 'High-yield focus'}
+            </p>
+          </button>
+
+          {/* Metric 4: Recall & Volume */}
+          <div className="p-5 sm:p-6">
+            <p className="text-xs font-medium text-stone-500 dark:text-stone-400">
+              Spaced recall queue
+            </p>
+            <p className="mt-2 font-display text-2xl font-semibold text-stone-950 tabular-nums sm:text-[26px] dark:text-stone-50">
+              {plan?.dueFlashcardsCount || 0} card{plan?.dueFlashcardsCount === 1 ? '' : 's'} due
+            </p>
+            <p className="mt-1 text-xs text-stone-500 tabular-nums dark:text-stone-400">
+              {(briefingData?.summary?.totalAttempts ?? 0).toLocaleString()} verified questions solved
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* 3. ASYMMETRIC 12-COLUMN EXECUTIVE COMMAND GRID (Today's Study Session + 7-Day Adaptive Timetable) */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-stretch">
+        {/* LEFT (7 cols): TODAY'S CURATED STUDY SESSION */}
+        <section className="flex flex-col justify-between rounded-2xl border border-stone-200/90 bg-white p-6 sm:p-8 lg:col-span-7 dark:border-white/[0.08] dark:bg-[#11161B]">
+          <div>
+            <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-stone-200/80 pb-4 dark:border-white/[0.08]">
               <div>
-                <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                  1. Priority skill
-                </span>
-                <p className="mt-0.5 text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  {plan?.prioritySkillName || 'Choose a skill from catalogue'}
+                <p className="font-display text-xs italic text-[#9E7B2F] dark:text-[#D4AF6A]">
+                  Personalised from your saved record
                 </p>
-                {plan?.prioritySubject && (
-                  <p className="text-xs text-slate-600 dark:text-slate-400">{plan.prioritySubject}</p>
-                )}
+                <h2 className="mt-1 font-display text-2xl font-semibold text-stone-950 dark:text-stone-50">
+                  Today’s {dailyMinutes}-minute session
+                </h2>
               </div>
-              <div>
-                <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                  2. Due flashcards
-                </span>
-                <p className="mt-0.5 text-sm font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
-                  {plan?.dueFlashcardsCount || 0} card
-                  {plan?.dueFlashcardsCount === 1 ? '' : 's'} ready
-                </p>
-                <p className="text-xs text-slate-600 dark:text-slate-400">
-                  Spaced recall before new drills
-                </p>
-              </div>
-              <div>
-                <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                  3. Syllabus breadth
-                </span>
-                <p className="mt-0.5 text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  {plan?.breadthTopic || 'Cross-subject check'}
-                </p>
-                <p className="text-xs text-slate-600 dark:text-slate-400">
-                  {plan?.offerHarderApplication
-                    ? 'Stepping up to a harder application'
-                    : `Recommended help: ${(plan?.recommendedHelpType || 'worked_steps').replace(/_/g, ' ')}`}
-                </p>
-              </div>
+              <span className="text-xs font-medium text-stone-500 dark:text-stone-400">
+                {(profile?.exams || ['UTME']).join(' + ')} · {(profile?.subjects || []).length} subjects
+              </span>
             </div>
 
-            {/* Primary & Secondary Action Bar */}
-            <div className="mt-6 flex flex-wrap items-center gap-3">
-              <button
-                type="button"
-                onClick={() => onStartPlan(plan?.prioritySkillId || null)}
-                className="inline-flex min-h-[48px] items-center gap-2 rounded-xl bg-[#0B6E4F] px-6 py-3 text-sm font-semibold text-white hover:bg-[#09593F] shadow-xs transition-colors"
-              >
-                Start my {dailyMinutes}-minute plan
-                <ArrowRight className="h-4 w-4" />
-              </button>
-
-              <button
-                type="button"
-                onClick={onReviewMistakes}
-                className="inline-flex min-h-[48px] items-center gap-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-5 py-3 text-sm font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-700/70 transition-colors"
-              >
-                Review mistakes
-              </button>
-
-              <button
-                type="button"
-                onClick={onOpenCatalogue}
-                className="inline-flex min-h-[44px] items-center gap-1.5 px-3 py-2 text-sm font-medium text-slate-700 dark:text-slate-300 hover:text-[#0B6E4F] dark:hover:text-emerald-400 hover:underline"
-              >
-                <BookOpen className="h-4 w-4" />
-                2000–2026 Papers
-              </button>
-
-              <button
-                type="button"
-                onClick={onStartMock}
-                className="inline-flex min-h-[44px] items-center gap-1.5 px-3 py-2 text-sm font-medium text-slate-700 dark:text-slate-300 hover:text-[#0B6E4F] dark:hover:text-emerald-400 hover:underline"
-              >
-                <Timer className="h-4 w-4" />
-                Timed CBT mock
-              </button>
-            </div>
-
-            {/* Expandable Rationale + Evidence Row */}
-            <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-1 border-t border-slate-100 dark:border-slate-800 pt-3">
-              <button
-                type="button"
-                aria-expanded={showWhy}
-                onClick={() => setShowWhy((v) => !v)}
-                className="inline-flex min-h-[38px] items-center gap-1 text-xs font-semibold text-[#0B6E4F] dark:text-emerald-400 hover:underline"
-              >
-                Why this lesson?
-                {showWhy ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-              </button>
-              {evidenceAttempts.length > 0 && (
-                <button
-                  type="button"
-                  aria-expanded={showEvidence}
-                  onClick={() => setShowEvidence((v) => !v)}
-                  className="inline-flex min-h-[38px] items-center gap-1 text-xs font-semibold text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:underline"
-                >
-                  {showEvidence
-                    ? 'Hide recent evidence'
-                    : `View ${evidenceAttempts.length} recent attempt${evidenceAttempts.length === 1 ? '' : 's'}`}
-                  {showEvidence ? (
-                    <ChevronUp className="h-3.5 w-3.5" />
-                  ) : (
-                    <ChevronDown className="h-3.5 w-3.5" />
-                  )}
-                </button>
+            {/* Saved-Record Briefing Summary */}
+            <div className="mt-5 space-y-2.5 text-sm leading-[1.65] text-stone-600 dark:text-stone-300">
+              <p>{briefing?.practisedSummary}</p>
+              <p className="font-medium text-stone-900 dark:text-stone-100">
+                {briefing?.gotRightSummary}
+              </p>
+              {briefing?.errorPatternSummary && (
+                <p className="rounded-xl border border-amber-300/80 bg-amber-50/70 px-4 py-3 text-sm font-medium text-amber-950 dark:border-amber-700/50 dark:bg-amber-950/30 dark:text-amber-200">
+                  {briefing.errorPatternSummary}
+                </p>
               )}
             </div>
 
-            {showWhy && (
-              <p className="mt-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 p-3.5 text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
-                {briefing?.whyThisLesson}
+            {/* Interrupted diagnostic OR Clean 3-Step Hairline Agenda */}
+            {briefing?.resumeDiagnostic ? (
+              <div className="mt-6 rounded-xl border border-[#084C37]/25 bg-[#084C37]/[0.05] p-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between dark:border-emerald-400/25 dark:bg-emerald-950/30">
+                <div>
+                  <h3 className="text-sm font-semibold text-stone-950 dark:text-stone-50">
+                    Resume your first check
+                  </h3>
+                  <p className="mt-0.5 text-xs text-stone-600 tabular-nums dark:text-stone-300">
+                    {briefing.diagnosticProgress?.answered} of {briefing.diagnosticProgress?.total}{' '}
+                    questions completed. Pick up right where you paused.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={onResumeDiagnostic}
+                  className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-lg bg-[#084C37] px-5 py-2.5 text-sm font-semibold text-white whitespace-nowrap hover:bg-[#063A2A] dark:bg-emerald-600 dark:hover:bg-emerald-500"
+                >
+                  <Play className="h-4 w-4" />
+                  Resume first check
+                </button>
+              </div>
+            ) : (
+              <>
+                <div className="mt-6 divide-y divide-stone-200/80 border-y border-stone-200/80 dark:divide-white/[0.07] dark:border-white/[0.07]">
+                  <div className="flex items-baseline justify-between gap-4 py-3.5">
+                    <div className="flex items-baseline gap-3 min-w-0">
+                      <span className="font-mono text-xs font-semibold text-[#9E7B2F] dark:text-[#D4AF6A]">
+                        01
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-stone-950 dark:text-stone-50">
+                          {plan?.prioritySkillName || 'Choose a skill from catalogue'}
+                        </p>
+                        <p className="text-xs text-stone-500 dark:text-stone-400">
+                          Priority drill{plan?.prioritySubject ? ` · ${plan.prioritySubject}` : ''}
+                        </p>
+                      </div>
+                    </div>
+                    <span className="text-xs font-medium text-[#084C37] whitespace-nowrap shrink-0 dark:text-emerald-300">
+                      Focus block
+                    </span>
+                  </div>
+
+                  <div className="flex items-baseline justify-between gap-4 py-3.5">
+                    <div className="flex items-baseline gap-3 min-w-0">
+                      <span className="font-mono text-xs font-semibold text-[#9E7B2F] dark:text-[#D4AF6A]">
+                        02
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-stone-950 tabular-nums dark:text-stone-50">
+                          {plan?.dueFlashcardsCount || 0} spaced recall card
+                          {plan?.dueFlashcardsCount === 1 ? '' : 's'}
+                        </p>
+                        <p className="text-xs text-stone-500 dark:text-stone-400">
+                          Quick active recall before unseen questions
+                        </p>
+                      </div>
+                    </div>
+                    <span className="text-xs text-stone-500 whitespace-nowrap shrink-0 dark:text-stone-400">
+                      Memory lock
+                    </span>
+                  </div>
+
+                  <div className="flex items-baseline justify-between gap-4 py-3.5">
+                    <div className="flex items-baseline gap-3 min-w-0">
+                      <span className="font-mono text-xs font-semibold text-[#9E7B2F] dark:text-[#D4AF6A]">
+                        03
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-stone-950 dark:text-stone-50">
+                          {plan?.breadthTopic || 'Cross-subject check'}
+                        </p>
+                        <p className="text-xs text-stone-500 dark:text-stone-400">
+                          {plan?.offerHarderApplication
+                            ? 'Stepping up to a harder application'
+                            : `Recommended support: ${(plan?.recommendedHelpType || 'worked_steps').replace(/_/g, ' ')}`}
+                        </p>
+                      </div>
+                    </div>
+                    <span className="text-xs text-stone-500 whitespace-nowrap shrink-0 dark:text-stone-400">
+                      Syllabus breadth
+                    </span>
+                  </div>
+                </div>
+
+                {/* Primary CTA + Secondary Action */}
+                <div className="mt-6 flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => onStartPlan(plan?.prioritySkillId || null)}
+                    className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-lg bg-[#084C37] px-6 py-3 text-sm font-semibold text-white whitespace-nowrap transition-colors hover:bg-[#063A2A] dark:bg-emerald-600 dark:hover:bg-emerald-500"
+                  >
+                    Start my {dailyMinutes}-minute plan
+                    <ArrowRight className="h-4 w-4" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={onReviewMistakes}
+                    className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-lg border border-stone-300 bg-white px-5 py-3 text-sm font-semibold text-stone-800 whitespace-nowrap transition-colors hover:border-[#084C37] hover:text-[#084C37] dark:border-white/15 dark:bg-[#0A0D10] dark:text-stone-100 dark:hover:border-emerald-400 dark:hover:text-emerald-300"
+                  >
+                    Review mistakes
+                  </button>
+                </div>
+
+                {/* Quiet Quick-Launch Text Links */}
+                <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-stone-200/70 pt-4 text-xs font-medium text-stone-600 dark:border-white/[0.07] dark:text-stone-300">
+                  <button
+                    type="button"
+                    onClick={onOpenCatalogue}
+                    className="inline-flex min-h-[34px] items-center gap-1.5 whitespace-nowrap hover:text-[#084C37] hover:underline underline-offset-4 dark:hover:text-emerald-300 cursor-pointer"
+                  >
+                    <BookOpen className="h-3.5 w-3.5 text-[#084C37] dark:text-emerald-400" />
+                    Exam &amp; Practice Papers
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={onStartMock}
+                    className="inline-flex min-h-[34px] items-center gap-1.5 whitespace-nowrap hover:text-[#084C37] hover:underline underline-offset-4 dark:hover:text-emerald-300 cursor-pointer"
+                  >
+                    <Timer className="h-3.5 w-3.5 text-[#084C37] dark:text-emerald-400" />
+                    Timed CBT mock
+                  </button>
+
+                  {onOpenHubSection && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => onOpenHubSection('audio_drill')}
+                        className="inline-flex min-h-[34px] items-center gap-1.5 whitespace-nowrap hover:text-[#084C37] hover:underline underline-offset-4 dark:hover:text-emerald-300 cursor-pointer"
+                      >
+                        <Headphones className="h-3.5 w-3.5 text-[#084C37] dark:text-emerald-400" />
+                        5-min audio drill
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onOpenHubSection('weekly')}
+                        className="inline-flex min-h-[34px] items-center gap-1.5 whitespace-nowrap hover:text-[#084C37] hover:underline underline-offset-4 dark:hover:text-emerald-300 cursor-pointer"
+                      >
+                        <Trophy className="h-3.5 w-3.5 text-[#084C37] dark:text-emerald-400" />
+                        Weekly mock &amp; cutoff
+                      </button>
+                    </>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+
+          {/* Expandable Rationale & Recent Evidence Footer */}
+          {!briefing?.resumeDiagnostic && (
+            <div className="mt-5 border-t border-stone-200/70 pt-3 dark:border-white/[0.07]">
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+                <button
+                  type="button"
+                  aria-expanded={showWhy}
+                  onClick={() => setShowWhy((v) => !v)}
+                  className="inline-flex min-h-[36px] items-center gap-1 text-xs font-semibold text-[#084C37] underline-offset-4 hover:underline dark:text-emerald-300"
+                >
+                  Why this lesson?
+                  {showWhy ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                </button>
+                {evidenceAttempts.length > 0 && (
+                  <button
+                    type="button"
+                    aria-expanded={showEvidence}
+                    onClick={() => setShowEvidence((v) => !v)}
+                    className="inline-flex min-h-[36px] items-center gap-1 text-xs font-medium text-stone-500 underline-offset-4 hover:text-stone-900 hover:underline dark:text-stone-400 dark:hover:text-stone-200"
+                  >
+                    {showEvidence
+                      ? 'Hide recent evidence'
+                      : `View ${evidenceAttempts.length} recent attempt${evidenceAttempts.length === 1 ? '' : 's'}`}
+                    {showEvidence ? (
+                      <ChevronUp className="h-3.5 w-3.5" />
+                    ) : (
+                      <ChevronDown className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                )}
+              </div>
+
+              {showWhy && (
+                <p className="mt-3 rounded-xl border border-stone-200/80 bg-[#FAF9F6] p-4 text-sm text-stone-700 leading-relaxed dark:border-white/[0.08] dark:bg-[#0A0D10] dark:text-stone-300">
+                  {briefing?.whyThisLesson}
+                </p>
+              )}
+
+              {showEvidence && evidenceAttempts.length > 0 && (
+                <div className="mt-3 divide-y divide-stone-200/80 rounded-xl border border-stone-200/80 bg-[#FAF9F6] px-4 dark:divide-white/[0.07] dark:border-white/[0.08] dark:bg-[#0A0D10]">
+                  {evidenceAttempts.map((ev: any) => (
+                    <div key={ev.id} className="py-3 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-stone-500 dark:text-stone-400">
+                        <span>
+                          Attempt #{ev.id} · {ev.subject} · {ev.topic}
+                        </span>
+                        <span
+                          className={
+                            ev.outcome === 'correct'
+                              ? 'font-semibold text-[#084C37] dark:text-emerald-300'
+                              : 'font-semibold text-rose-700 dark:text-rose-400'
+                          }
+                        >
+                          {ev.outcome === 'correct'
+                            ? `Correct (${ev.selectedOption})`
+                            : `Picked ${ev.selectedOption} · Correct ${ev.correctOption}`}
+                        </span>
+                      </div>
+                      <p className="mt-1 font-medium text-stone-900 dark:text-stone-100">
+                        {ev.questionStem}
+                      </p>
+                      {ev.chosenExplanation && ev.outcome !== 'correct' && (
+                        <p className="mt-1 text-stone-600 dark:text-stone-400">
+                          {ev.chosenExplanation.represents}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+
+        {/* RIGHT (5 cols): ADAPTIVE 7-DAY STUDY TIMETABLE RAIL */}
+        <section className="flex flex-col justify-between rounded-2xl border border-stone-200/90 bg-white p-6 sm:p-7 lg:col-span-5 dark:border-white/[0.08] dark:bg-[#11161B]">
+          <div className="space-y-5">
+            <div className="flex items-start justify-between gap-3 border-b border-stone-200/80 pb-4 dark:border-white/[0.08]">
+              <div>
+                <p className="font-display text-xs italic text-[#9E7B2F] dark:text-[#D4AF6A]">
+                  Weekly rhythm
+                </p>
+                <h2 className="mt-1 font-display text-2xl font-semibold text-stone-950 dark:text-stone-50">
+                  7-Day Timetable
+                </h2>
+                {timetable?.readinessNote && (
+                  <p className="mt-1 text-xs leading-relaxed text-stone-500 dark:text-stone-400">
+                    {timetable.readinessNote}
+                  </p>
+                )}
+              </div>
+              <Calendar className="h-5 w-5 shrink-0 text-[#084C37] dark:text-emerald-400 mt-1" />
+            </div>
+
+            {timetable && weekPlan.length > 0 ? (
+              <>
+                {/* Segmented Mon-Sun Selector Strip */}
+                <div
+                  role="tablist"
+                  aria-label="Weekly timetable days"
+                  className="grid grid-cols-7 gap-1 rounded-xl border border-stone-200/80 bg-[#FAF9F6] p-1 dark:border-white/[0.07] dark:bg-[#0A0D10]"
+                >
+                  {weekPlan.map((day: any) => {
+                    const selected = activeDay?.dateIso === day.dateIso;
+                    return (
+                      <button
+                        key={day.dateIso}
+                        type="button"
+                        role="tab"
+                        aria-selected={selected}
+                        onClick={() => setSelectedDayIso(day.dateIso)}
+                        className={`flex min-h-[54px] flex-col items-center justify-center rounded-lg px-1 py-1.5 text-center transition-colors ${
+                          selected
+                            ? 'bg-[#084C37] text-white dark:bg-emerald-600'
+                            : day.isToday
+                              ? 'bg-emerald-950/[0.06] text-[#084C37] dark:bg-emerald-400/10 dark:text-emerald-300'
+                              : 'text-stone-600 hover:bg-white hover:text-stone-950 dark:text-stone-400 dark:hover:bg-white/[0.05] dark:hover:text-white'
+                        }`}
+                      >
+                        <span className="text-[10px] font-semibold">
+                          {day.isToday ? 'Now' : day.dayShort}
+                        </span>
+                        <span
+                          className={`mt-0.5 font-mono text-[11px] font-medium tabular-nums ${
+                            selected ? 'text-emerald-100' : 'text-stone-500 dark:text-stone-400'
+                          }`}
+                        >
+                          {String(day.dateLabel || '').replace(/^[A-Za-z]+\s+/, '')}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Selected Day Editorial Spotlight */}
+                {activeDay && (
+                  <div key={activeDay.dateIso} className="sy-enter space-y-3 pt-1">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-stone-500 dark:text-stone-400">
+                      <span className="font-semibold text-[#084C37] dark:text-emerald-300">
+                        {activeDay.isToday ? 'Today' : `${activeDay.dayShort}, ${activeDay.dateLabel}`}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>{activeDay.focusLabel}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono tabular-nums">{activeDay.minutes} min</span>
+                    </div>
+                    <h3 className="font-display text-lg font-semibold leading-snug text-stone-950 dark:text-stone-50">
+                      {activeDay.title}
+                    </h3>
+                    <p className="text-xs leading-[1.65] text-stone-600 dark:text-stone-300">
+                      {activeDay.rationale}
+                    </p>
+                  </div>
+                )}
+              </>
+            ) : (
+              <p className="text-xs text-stone-500 dark:text-stone-400">
+                Complete your first check or set your exam dates to generate a tailored 7-day study
+                timetable.
               </p>
             )}
-
-            {showEvidence && evidenceAttempts.length > 0 && (
-              <div className="mt-3 divide-y divide-slate-100 dark:divide-slate-800 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 px-4">
-                {evidenceAttempts.map((ev: any) => (
-                  <div key={ev.id} className="py-3 text-xs">
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-slate-500 dark:text-slate-400">
-                      <span>
-                        Attempt #{ev.id} · {ev.subject} · {ev.topic}
-                      </span>
-                      <span
-                        className={
-                          ev.outcome === 'correct'
-                            ? 'font-semibold text-emerald-800 dark:text-emerald-400'
-                            : 'font-semibold text-red-700 dark:text-red-400'
-                        }
-                      >
-                        {ev.outcome === 'correct'
-                          ? `Correct (${ev.selectedOption})`
-                          : `Picked ${ev.selectedOption} · Correct ${ev.correctOption}`}
-                      </span>
-                    </div>
-                    <p className="mt-1 font-medium text-slate-900 dark:text-slate-100">
-                      {ev.questionStem}
-                    </p>
-                    {ev.chosenExplanation && ev.outcome !== 'correct' && (
-                      <p className="mt-1 text-slate-600 dark:text-slate-400">
-                        {ev.chosenExplanation.represents}
-                      </p>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-          </>
-        )}
-      </section>
-
-      {/* 2. INTERACTIVE 7-DAY TIMETABLE STRIP (Compact Selector + Rich Active Day Card) */}
-      {timetable && weekPlan.length > 0 && (
-        <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4">
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-center gap-2">
-              <Calendar className="h-5 w-5 text-[#0B6E4F] dark:text-emerald-400 shrink-0" />
-              <div>
-                <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
-                  Adaptive 7-Day Study Timetable
-                </h2>
-                <p className="text-xs text-slate-600 dark:text-slate-400">{timetable.readinessNote}</p>
-              </div>
-            </div>
-            {timetable.countdowns?.some((c: any) => c.urgency === 'unset' || c.urgency === 'passed') && (
-              <button
-                type="button"
-                onClick={openProfileEditor}
-                className="self-start sm:self-auto min-h-[36px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:border-[#0B6E4F]"
-              >
-                Set exam dates
-              </button>
-            )}
           </div>
 
-          {/* Segmented Mon-Sun Day Strip */}
-          <div
-            role="tablist"
-            aria-label="Weekly timetable days"
-            className="grid grid-cols-7 gap-1.5 sm:gap-2"
-          >
-            {weekPlan.map((day: any) => {
-              const selected = activeDay?.dateIso === day.dateIso;
-              return (
-                <button
-                  key={day.dateIso}
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  onClick={() => setSelectedDayIso(day.dateIso)}
-                  className={`flex min-h-[56px] flex-col items-center justify-center rounded-xl border px-1.5 py-2 text-center transition-colors ${
-                    selected
-                      ? 'border-[#0B6E4F] bg-[#0B6E4F] text-white'
-                      : day.isToday
-                        ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/35 text-[#0B6E4F] dark:text-emerald-300'
-                        : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  <span className="text-[11px] font-bold uppercase tracking-wide">
-                    {day.isToday ? 'Today' : day.dayShort}
-                  </span>
-                  <span
-                    className={`mt-0.5 font-mono text-[11px] tabular-nums ${
-                      selected ? 'text-emerald-100' : 'text-slate-500 dark:text-slate-400'
-                    }`}
-                  >
-                    {day.dateLabel}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Spacious Selected-Day Action Card */}
-          {activeDay && (
-            <div
-              key={activeDay.dateIso}
-              className="sy-enter flex flex-col gap-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/50 p-4 sm:flex-row sm:items-center sm:justify-between"
-            >
-              <div className="space-y-1">
-                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                  <span className="font-bold text-[#0B6E4F] dark:text-emerald-400">
-                    {activeDay.isToday ? 'Today' : `${activeDay.dayShort}, ${activeDay.dateLabel}`}
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-semibold text-slate-700 dark:text-slate-200">
-                    {activeDay.focusLabel}
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-mono tabular-nums">{activeDay.minutes} min</span>
-                </div>
-                <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
-                  {activeDay.title}
-                </h3>
-                <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                  {activeDay.rationale}
-                </p>
-              </div>
+          {/* Right-Rail Bottom Actions */}
+          <div className="mt-6 space-y-2.5 border-t border-stone-200/80 pt-5 dark:border-white/[0.08]">
+            {activeDay && (
               <button
                 type="button"
                 onClick={() => launchTimetableDay(activeDay)}
-                className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-xl bg-[#0B6E4F] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#09593F] transition-colors"
+                className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-[#084C37] px-4 py-2.5 text-xs font-semibold text-white whitespace-nowrap transition-colors hover:bg-[#063A2A] dark:bg-emerald-600 dark:hover:bg-emerald-500"
               >
                 {dayActionLabel(activeDay)}
                 <ArrowRight className="h-4 w-4" />
               </button>
-            </div>
-          )}
-        </section>
-      )}
+            )}
 
-      {/* 3. COLLAPSIBLE SECONDARY DRAWERS (Classrooms + Offline Study Packs) */}
-      <div className="grid grid-cols-1 gap-4">
-        {/* School Classroom & Assigned Drills Drawer */}
-        <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <button
+                type="button"
+                onClick={handleExportTimetableIcs}
+                className="inline-flex min-h-[36px] items-center gap-1.5 text-xs font-semibold text-stone-600 transition-colors hover:text-[#084C37] dark:text-stone-300 dark:hover:text-emerald-300 cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5 text-[#084C37] dark:text-emerald-400" />
+                Export Calendar (.ics)
+              </button>
+              {timetable?.countdowns?.some((c: any) => c.urgency === 'unset' || c.urgency === 'passed') && (
+                <button
+                  type="button"
+                  onClick={openProfileEditor}
+                  className="text-xs font-semibold text-[#084C37] underline-offset-4 hover:underline dark:text-emerald-300"
+                >
+                  Set exam dates
+                </button>
+              )}
+            </div>
+          </div>
+        </section>
+      </div>
+
+      {/* 4. UNIFIED ARCHITECTURAL UTILITY LEDGER (Classrooms · Offline Zero-Data Packs · Study Squad) */}
+      <div className="overflow-hidden rounded-2xl border border-stone-200/90 bg-white divide-y divide-stone-200/80 dark:border-white/[0.08] dark:bg-[#11161B] dark:divide-white/[0.08]">
+        {/* Row 1: School Classroom & Homework Drills */}
+        <section>
           <button
             type="button"
             aria-expanded={showClassroomDrawer}
             onClick={() => setShowClassroomDrawer((v) => !v)}
-            className="flex w-full items-center justify-between gap-4 px-5 py-4 text-left hover:bg-slate-50/70 dark:hover:bg-slate-800/50 transition-colors"
+            className="flex w-full items-center justify-between gap-4 px-5 py-4.5 text-left transition-colors hover:bg-[#FAF9F6] sm:px-6 dark:hover:bg-white/[0.025]"
           >
-            <div className="flex items-center gap-3 min-w-0">
-              <School className="h-5 w-5 text-[#0B6E4F] dark:text-emerald-400 shrink-0" />
+            <div className="flex items-center gap-3.5 min-w-0">
+              <School className="h-5 w-5 text-[#084C37] dark:text-emerald-400 shrink-0" />
               <div className="min-w-0">
-                <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                <h2 className="text-sm font-semibold text-stone-950 dark:text-stone-50">
                   School Classroom &amp; Homework Drills
                 </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                <p className="text-xs text-stone-500 dark:text-stone-400 truncate">
                   {classroomData.classrooms.length > 0
                     ? `${classroomData.classrooms.length} class linked · ${pendingAssignmentsCount} pending drill${pendingAssignmentsCount === 1 ? '' : 's'}`
                     : 'Join a teacher’s class with a 6-character code (e.g. SS3SCI)'}
                 </p>
               </div>
             </div>
-            <span className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 dark:text-slate-400 shrink-0">
+            <span className="inline-flex items-center gap-1 text-xs font-semibold text-stone-600 dark:text-stone-400 shrink-0">
               {showClassroomDrawer ? 'Hide' : 'Open'}
               {showClassroomDrawer ? (
                 <ChevronUp className="h-4 w-4" />
@@ -859,9 +1163,9 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
           </button>
 
           {showClassroomDrawer && (
-            <div className="border-t border-slate-100 dark:border-slate-800 px-5 py-4 space-y-4">
+            <div className="border-t border-stone-200/70 bg-[#FAF9F6]/60 px-5 py-5 space-y-4 sm:px-6 dark:border-white/[0.06] dark:bg-[#0A0D10]/50">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <p className="text-xs text-slate-600 dark:text-slate-400">
+                <p className="text-xs text-stone-600 dark:text-stone-400">
                   {classroomData.classrooms.length > 0
                     ? `Linked to: ${classroomData.classrooms.map((c) => `${c.name} (${c.teacherName})`).join(', ')}`
                     : 'Enter your teacher’s class code to receive assigned syllabus drills.'}
@@ -873,12 +1177,12 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                     onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
                     placeholder="Class code (SS3SCI)"
                     maxLength={10}
-                    className="min-h-[40px] w-40 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 font-mono text-xs uppercase text-slate-900 dark:text-slate-100 focus:border-[#0B6E4F] focus:outline-none"
+                    className="min-h-[40px] w-40 rounded-lg border border-stone-300 bg-white px-3 font-mono text-xs uppercase text-stone-900 focus:border-[#084C37] focus:outline-none dark:border-white/15 dark:bg-[#11161B] dark:text-stone-100"
                   />
                   <button
                     type="submit"
                     disabled={joiningClass || !joinCodeInput.trim()}
-                    className="min-h-[40px] rounded-lg bg-slate-900 dark:bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:hover:bg-emerald-500 disabled:opacity-50"
+                    className="min-h-[40px] rounded-lg bg-stone-900 px-3.5 py-2 text-xs font-semibold text-white whitespace-nowrap hover:bg-stone-800 disabled:opacity-50 dark:bg-emerald-600 dark:hover:bg-emerald-500"
                   >
                     {joiningClass ? 'Joining...' : 'Join class'}
                   </button>
@@ -886,19 +1190,19 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               </div>
 
               {classroomData.assignments.length > 0 ? (
-                <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                <div className="divide-y divide-stone-200/80 dark:divide-white/[0.07]">
                   {classroomData.assignments.map((a: any) => (
                     <div
                       key={a.id}
                       className="flex flex-col gap-3 py-3 sm:flex-row sm:items-center sm:justify-between"
                     >
                       <div>
-                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                        <p className="text-xs text-stone-500 dark:text-stone-400">
                           {a.classroomName} · {a.subject}
                           {a.dueDate ? ` · Due ${a.dueDate}` : ''}
                         </p>
-                        <p className="text-sm font-bold text-slate-900 dark:text-slate-100">{a.title}</p>
-                        <p className="text-xs text-slate-600 dark:text-slate-400 tabular-nums">
+                        <p className="text-sm font-semibold text-stone-950 dark:text-stone-50">{a.title}</p>
+                        <p className="text-xs text-stone-600 dark:text-stone-400 tabular-nums">
                           Progress: <strong>{a.completedQuestions}/{a.targetQuestions}</strong> questions
                           {a.isComplete ? ' · Completed' : ''}
                         </p>
@@ -906,7 +1210,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                       <button
                         type="button"
                         onClick={() => onStartPlan(a.skillId)}
-                        className="inline-flex min-h-[42px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#0B6E4F] px-4 py-2 text-xs font-semibold text-white hover:bg-[#09593F]"
+                        className="inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#084C37] px-4 py-2 text-xs font-semibold text-white whitespace-nowrap hover:bg-[#063A2A] dark:bg-emerald-600 dark:hover:bg-emerald-500"
                       >
                         {a.isComplete ? 'Practise again' : 'Start assigned drill'}
                         <ArrowRight className="h-3.5 w-3.5" />
@@ -915,9 +1219,9 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                   ))}
                 </div>
               ) : (
-                <p className="text-xs text-slate-500 dark:text-slate-400">
+                <p className="text-xs text-stone-500 dark:text-stone-400">
                   No homework drills assigned yet. Join with code{' '}
-                  <code className="font-mono font-bold text-slate-700 dark:text-slate-200">SS3SCI</code>{' '}
+                  <code className="font-mono font-bold text-stone-700 dark:text-stone-200">SS3SCI</code>{' '}
                   to try Mrs. Adeyemi’s Physics drill.
                 </p>
               )}
@@ -925,21 +1229,21 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
           )}
         </section>
 
-        {/* Content Coverage & Offline Study Packs Drawer */}
-        <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-          <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+        {/* Row 2: Verified Bank & Offline Study Packs */}
+        <section>
+          <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4.5 sm:px-6">
             <button
               type="button"
               aria-expanded={showCoverageDrawer}
               onClick={() => setShowCoverageDrawer((v) => !v)}
-              className="flex flex-1 items-center gap-3 text-left min-w-0"
+              className="flex flex-1 items-center gap-3.5 text-left min-w-0"
             >
-              <ShieldCheck className="h-5 w-5 text-[#0B6E4F] dark:text-emerald-400 shrink-0" />
+              <ShieldCheck className="h-5 w-5 text-[#084C37] dark:text-emerald-400 shrink-0" />
               <div className="min-w-0">
-                <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                <h2 className="text-sm font-semibold text-stone-950 dark:text-stone-50">
                   Verified Bank &amp; Offline Study Packs
                 </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                <p className="text-xs text-stone-500 dark:text-stone-400 tabular-nums">
                   {coverage?.coveredSubjects?.length || 17} subjects ·{' '}
                   {(coverage?.totalPublished || 0).toLocaleString()} verified items ·{' '}
                   {savedPackCount > 0 ? `${savedPackCount} saved offline` : 'Zero-data download ready'}
@@ -952,9 +1256,9 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                 type="button"
                 disabled={downloadingSubject !== null}
                 onClick={() => handleDownloadPack('All Subjects')}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:border-[#0B6E4F] disabled:opacity-60"
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-semibold text-stone-800 whitespace-nowrap transition-colors hover:border-[#084C37] disabled:opacity-60 dark:border-white/15 dark:bg-[#0A0D10] dark:text-stone-100"
               >
-                <Download className="h-3.5 w-3.5 text-[#0B6E4F] dark:text-emerald-400" />
+                <Download className="h-3.5 w-3.5 text-[#084C37] dark:text-emerald-400" />
                 {downloadingSubject === 'All Subjects'
                   ? 'Saving...'
                   : offlinePacks['All Subjects']
@@ -965,7 +1269,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                 type="button"
                 aria-expanded={showCoverageDrawer}
                 onClick={() => setShowCoverageDrawer((v) => !v)}
-                className="inline-flex min-h-[38px] items-center gap-1 rounded-lg px-2.5 text-xs font-semibold text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="inline-flex min-h-[38px] items-center gap-1 rounded-lg px-2.5 text-xs font-semibold text-stone-600 hover:bg-stone-100 dark:text-stone-400 dark:hover:bg-white/[0.06]"
               >
                 {showCoverageDrawer ? 'Hide' : 'Subjects'}
                 {showCoverageDrawer ? (
@@ -978,27 +1282,27 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
           </div>
 
           {showCoverageDrawer && (
-            <div className="border-t border-slate-100 dark:border-slate-800 px-5 py-5 grid grid-cols-1 gap-6 lg:grid-cols-12">
+            <div className="border-t border-stone-200/70 bg-[#FAF9F6]/60 px-5 py-5 grid grid-cols-1 gap-6 sm:px-6 lg:grid-cols-12 dark:border-white/[0.06] dark:bg-[#0A0D10]/50">
               <div className="lg:col-span-7 space-y-3">
-                <h3 className="text-xs font-bold uppercase tracking-wide text-emerald-800 dark:text-emerald-400">
+                <h3 className="text-xs font-semibold text-[#084C37] dark:text-emerald-300">
                   Usable verified content
                 </h3>
-                <div className="divide-y divide-slate-100 dark:divide-slate-800 border-t border-b border-slate-100 dark:border-slate-800">
+                <div className="divide-y divide-stone-200/80 border-y border-stone-200/80 dark:divide-white/[0.07] dark:border-white/[0.07]">
                   {(coverage?.coveredSubjects || []).map((subj: any) => {
                     const saved = offlinePacks[subj.subject] || offlinePacks['All Subjects'];
                     const isThisSaved = Boolean(offlinePacks[subj.subject]);
                     return (
                       <div key={subj.subject} className="py-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                          <span className="text-sm font-semibold text-stone-950 dark:text-stone-50">
                             {subj.subject}
                           </span>
                           <div className="flex items-center gap-3">
-                            <span className="font-mono text-xs font-semibold text-emerald-800 dark:text-emerald-400 tabular-nums">
+                            <span className="font-mono text-xs font-semibold text-[#084C37] dark:text-emerald-300 tabular-nums">
                               {subj.publishedCount} verified
                             </span>
                             {saved ? (
-                              <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#0B6E4F] dark:text-emerald-400">
+                              <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#084C37] dark:text-emerald-400">
                                 <Check className="h-3.5 w-3.5" />
                                 Saved offline
                                 {isThisSaved && (
@@ -1006,7 +1310,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                                     type="button"
                                     aria-label={`Remove ${subj.subject} offline pack`}
                                     onClick={() => handleRemovePack(subj.subject)}
-                                    className="ml-1 text-slate-400 hover:text-red-600 dark:hover:text-red-400"
+                                    className="ml-1 text-stone-400 hover:text-rose-600 dark:hover:text-rose-400"
                                   >
                                     <Trash2 className="h-3.5 w-3.5" />
                                   </button>
@@ -1017,7 +1321,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                                 type="button"
                                 disabled={downloadingSubject !== null}
                                 onClick={() => handleDownloadPack(subj.subject)}
-                                className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-[#0B6E4F] disabled:opacity-60"
+                                className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 py-1 text-xs font-semibold text-stone-700 hover:border-[#084C37] disabled:opacity-60 dark:border-white/10 dark:bg-[#11161B] dark:text-stone-200"
                               >
                                 <Download className="h-3 w-3" />
                                 {downloadingSubject === subj.subject ? 'Saving...' : 'Save offline'}
@@ -1025,7 +1329,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                             )}
                           </div>
                         </div>
-                        <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
+                        <p className="mt-1 text-xs text-stone-600 dark:text-stone-400">
                           {subj.topics.map((t: any) => `${t.topic} (${t.count})`).join(' · ')}
                         </p>
                       </div>
@@ -1035,19 +1339,19 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               </div>
 
               <div className="lg:col-span-5 space-y-3">
-                <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                <h3 className="text-xs font-semibold text-stone-500 dark:text-stone-400">
                   Not yet covered (0 published items)
                 </h3>
-                <div className="divide-y divide-slate-100 dark:divide-slate-800 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 px-4">
+                <div className="divide-y divide-stone-200/80 border-y border-stone-200/80 dark:divide-white/[0.07] dark:border-white/[0.07]">
                   {(coverage?.uncoveredSubjects || []).map((u: any) => (
                     <div key={u.subject} className="py-3">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+                        <span className="text-sm font-semibold text-stone-800 dark:text-stone-200">
                           {u.subject}
                         </span>
-                        <span className="text-xs text-slate-500 dark:text-slate-400">{u.status}</span>
+                        <span className="text-xs text-stone-500 dark:text-stone-400">{u.status}</span>
                       </div>
-                      <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">{u.note}</p>
+                      <p className="mt-0.5 text-xs text-stone-500 dark:text-stone-400">{u.note}</p>
                     </div>
                   ))}
                 </div>
@@ -1055,7 +1359,179 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             </div>
           )}
         </section>
+
+        {/* Row 3: Study Squad & WhatsApp Readiness Card */}
+        {referralData && (() => {
+          const inviteUrl = `${window.location.origin}/?ref=${encodeURIComponent(referralData.referralCode)}`;
+          const waInviteMessage = `Join me on SmartYou for WAEC & JAMB past-paper practice, 9-part examiner feedback, and 1v1 subject duels! Start your free 10-question diagnostic here:\n${inviteUrl}`;
+          const copyInviteLink = async () => {
+            try {
+              await navigator.clipboard.writeText(inviteUrl);
+              setCopiedRefLink(true);
+              pushToast('Classmate invite link copied — paste it in your class WhatsApp group!', 'success');
+              window.setTimeout(() => setCopiedRefLink(false), 2400);
+            } catch {
+              pushToast('Could not copy invite link.', 'error');
+            }
+          };
+          const openWhatsAppInvite = () => {
+            const href = `https://wa.me/?text=${encodeURIComponent(waInviteMessage)}`;
+            const a = document.createElement('a');
+            a.href = href;
+            a.target = '_blank';
+            a.rel = 'noopener noreferrer';
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+          };
+          return (
+            <section>
+              <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4.5 sm:px-6">
+                <button
+                  type="button"
+                  aria-expanded={showSquadDrawer}
+                  onClick={() => setShowSquadDrawer((v) => !v)}
+                  className="flex flex-1 items-center gap-3.5 text-left min-w-0"
+                >
+                  <Users className="h-5 w-5 text-[#084C37] dark:text-emerald-400 shrink-0" />
+                  <div className="min-w-0">
+                    <h2 className="text-sm font-semibold text-stone-950 dark:text-stone-50">
+                      Study Squad &amp; WhatsApp Readiness Card
+                    </h2>
+                    <p className="text-xs text-stone-500 dark:text-stone-400 tabular-nums truncate">
+                      Invite code <span className="font-mono font-semibold text-stone-700 dark:text-stone-300">{referralData.referralCode}</span> ·{' '}
+                      {referralData.invitedCount === 0
+                        ? 'Invite classmates to revise and duel together'
+                        : `${referralData.invitedCount} classmate${referralData.invitedCount === 1 ? '' : 's'} joined via your link`}
+                    </p>
+                  </div>
+                </button>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setShowReadinessCard(true)}
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#084C37] px-3.5 py-1.5 text-xs font-semibold text-white whitespace-nowrap hover:bg-[#063A2A] dark:bg-emerald-600 dark:hover:bg-emerald-500"
+                  >
+                    <Share2 className="h-3.5 w-3.5" />
+                    Share Card
+                  </button>
+                  <button
+                    type="button"
+                    aria-expanded={showSquadDrawer}
+                    onClick={() => setShowSquadDrawer((v) => !v)}
+                    className="inline-flex min-h-[38px] items-center gap-1 rounded-lg px-2.5 text-xs font-semibold text-stone-600 hover:bg-stone-100 dark:text-stone-400 dark:hover:bg-white/[0.06]"
+                  >
+                    {showSquadDrawer ? 'Hide' : 'Invite'}
+                    {showSquadDrawer ? (
+                      <ChevronUp className="h-4 w-4" />
+                    ) : (
+                      <ChevronDown className="h-4 w-4" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {showSquadDrawer && (
+                <div className="border-t border-stone-200/70 bg-[#FAF9F6]/60 px-5 py-5 space-y-4 sm:px-6 dark:border-white/[0.06] dark:bg-[#0A0D10]/50">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="space-y-1">
+                      <p className="text-xs font-semibold text-stone-900 dark:text-stone-100">
+                        Your Personal Classmate Invite Link
+                      </p>
+                      <p className="font-mono text-xs text-stone-600 dark:text-stone-400 break-all">
+                        {inviteUrl}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={copyInviteLink}
+                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3.5 py-2 text-xs font-semibold text-stone-800 whitespace-nowrap hover:border-[#084C37] dark:border-white/15 dark:bg-[#11161B] dark:text-stone-100"
+                      >
+                        {copiedRefLink ? (
+                          <>
+                            <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                            Copied link
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3.5 w-3.5" />
+                            Copy invite link
+                          </>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={openWhatsAppInvite}
+                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[#084C37] px-3.5 py-2 text-xs font-semibold text-white whitespace-nowrap hover:bg-[#063A2A] dark:bg-emerald-600 dark:hover:bg-emerald-500"
+                      >
+                        <MessageCircle className="h-3.5 w-3.5" />
+                        Send on WhatsApp
+                      </button>
+                    </div>
+                  </div>
+
+                  {referralData.invitedClassmates.length > 0 && (
+                    <div className="border-t border-stone-200/80 pt-3 space-y-1.5 dark:border-white/[0.07]">
+                      <p className="text-xs font-medium text-stone-500 dark:text-stone-400">
+                        Classmates who joined with your link ({referralData.invitedCount})
+                      </p>
+                      <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-stone-700 dark:text-stone-300">
+                        {referralData.invitedClassmates.map((cm, idx) => (
+                          <span key={`${cm.firstName}-${idx}`}>
+                            <strong className="text-stone-950 dark:text-stone-100">{cm.firstName}</strong>{' '}
+                            <span className="text-stone-400">
+                              ({new Date(cm.joinedAt).toLocaleDateString('en-NG', { day: 'numeric', month: 'short' })})
+                            </span>
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </section>
+          );
+        })()}
       </div>
+
+      {showReadinessCard && briefingData && (
+        <ShareScoreCardModal
+          payload={{
+            kind: 'milestone',
+            studentName: userFirstName || 'SmartYou Candidate',
+            kicker: `${(profile?.exams || ['UTME']).join(' & ')} Readiness Milestone`,
+            headline: 'Exam Readiness Check-In',
+            heroScore:
+              briefingData.utmeEstimate?.hasEnoughEvidence
+                ? briefingData.utmeEstimate.label
+                : `${briefingData.summary?.masteredOrStrongCount ?? 0} Topics Strong`,
+            heroSublabel: `Target ${profile?.utmeTarget || 300}/400 · ${(profile?.subjects || []).slice(0, 4).join(', ')}`,
+            badgeLine: `${briefingData.summary?.totalAttempts ?? 0} verified questions solved`,
+            codeLabel: referralData ? 'Invite Code' : undefined,
+            codeValue: referralData ? referralData.referralCode : undefined,
+            stats: [
+              { label: 'Solved', value: String(briefingData.summary?.totalAttempts ?? 0) },
+              {
+                label: 'Strong/Mastered',
+                value: String(briefingData.summary?.masteredOrStrongCount ?? 0),
+              },
+              {
+                label: 'Study Squad',
+                value: String((referralData?.invitedCount ?? 0) + 1),
+              },
+            ],
+            challengePrompt:
+              'Revising for WAEC & JAMB together is way faster — join my SmartYou study squad and take your free diagnostic:',
+            shareUrl: referralData
+              ? `${window.location.origin}/?ref=${encodeURIComponent(referralData.referralCode)}`
+              : window.location.origin,
+            filenameSlug: `smartyou-readiness-${(userFirstName || 'student').toLowerCase().replace(/[^a-z0-9]/g, '')}`,
+          }}
+          onClose={() => setShowReadinessCard(false)}
+        />
+      )}
     </div>
   );
 };

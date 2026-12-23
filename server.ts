@@ -14,16 +14,20 @@ import {
   classroomMembers,
   classrooms,
   duels,
+  essaySubmissions,
   flashcards,
   itemStats,
   mockSessions,
   parentReportShares,
+  questionReports,
   questions,
+  savedQuestions,
   skills,
   skillState,
   studentProfiles,
   syncLog,
   users,
+  weeklyChallengeEntries,
 } from './src/db/schema.ts';
 import {
   attachDuelRealtimeServer,
@@ -54,6 +58,16 @@ import {
   verifyPassword,
   type AuthRequest,
 } from './src/middleware/auth.ts';
+import {
+  computeFirstAttemptAccuracy,
+  computeSubjectMasteryBars,
+  computeSyllabusObjectiveCoverage,
+} from './src/engine/progressMetrics.ts';
+import {
+  aiRateLimiter,
+  authRateLimiter,
+  securityHeaders,
+} from './src/middleware/security.ts';
 import { selectNextDiagnosticQuestion, summarizeDiagnostic } from './src/engine/adaptive.ts';
 import type { QuestionRecord } from './src/engine/types.ts';
 import { generateReturningBriefing } from './src/engine/briefing.ts';
@@ -72,6 +86,7 @@ import {
   generateQuadraticVariant,
 } from './src/engine/mathVariants.ts';
 import { filterIdempotentSyncBatch } from './src/engine/offlineQueue.ts';
+import { rankQuestionsBySearch } from './src/engine/questionSearch.ts';
 import {
   assembleAnnualPaperQuestions,
   PAPER_END_YEAR,
@@ -86,11 +101,21 @@ import {
 } from './src/engine/csvPastPapers.ts';
 import { generateWeeklyStudyTimetable } from './src/engine/timetable.ts';
 import { PILOT_STUDY_DATA, SEED_SKILLS, UNCOVERED_SUBJECTS } from './src/data/seedAll.ts';
+import { APP_RELEASE } from './src/lib/release.ts';
 import {
   answerExplanationFollowUp,
+  buildPreVerifiedFollowUp,
+  buildPreVerifiedHint,
+  buildPreVerifiedRephrase,
+  formatFriendlyGeminiError,
   generateQuestionHint,
+  getAiHealthMetrics,
+  gradeWaecEssayCoema,
+  parseUploadedPaperToQuestions,
+  recordPreVerifiedFallback,
   rephraseVerifiedExplanation,
   solveStudentQuestion,
+  type AllowedQuestionImageMime,
 } from './src/lib/gemini.ts';
 import type {
   AttemptMode,
@@ -110,17 +135,122 @@ const __dirname = path.dirname(__filename);
 
 const app = express();
 app.set('trust proxy', 1);
+app.use(securityHeaders);
 app.use(compression());
 app.use(express.json({ limit: '8mb' }));
 
-// Health endpoint
-app.get('/api/health', (_req, res) => {
-  res.json({ ok: true });
+// Parse explicit cross-origin frontend allowlist (e.g. Vercel deployment URL)
+function parseAllowedFrontendOrigins(): Set<string> {
+  const allowed = new Set<string>();
+  const raw = process.env.FRONTEND_ORIGIN || '';
+  for (const entry of raw.split(',')) {
+    const trimmed = entry.trim();
+    if (!trimmed) continue;
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        allowed.add(parsed.origin);
+      }
+    } catch {
+      // Ignore malformed origin entries
+    }
+  }
+  return allowed;
+}
+
+const allowedFrontendOrigins = parseAllowedFrontendOrigins();
+
+app.use('/api', (req, res, next) => {
+  const origin = req.headers.origin;
+  if (origin) {
+    const requestHost =
+      ((req.headers['x-forwarded-host'] as string | undefined) || req.headers.host || '')
+        .split(',')[0]
+        .trim();
+    let isSameHost = false;
+    try {
+      isSameHost = Boolean(requestHost) && new URL(origin).host === requestHost;
+    } catch {
+      isSameHost = false;
+    }
+
+    if (isSameHost || allowedFrontendOrigins.has(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+      res.setHeader(
+        'Access-Control-Allow-Headers',
+        'Content-Type, Authorization, X-Requested-With'
+      );
+      if (req.method === 'OPTIONS') {
+        return res.status(204).end();
+      }
+    } else if (req.method === 'OPTIONS') {
+      return res.status(403).json({ error: 'Origin not allowed.' });
+    }
+  }
+  return next();
 });
+
+// Health & release parity endpoint
+app.get('/api/health', (_req, res) => {
+  res.json({
+    ok: true,
+    release: APP_RELEASE,
+    aiTutor: getAiHealthMetrics(),
+  });
+});
+
+// ==================== CLASSMATE REFERRAL & STUDY SQUAD HELPERS ====================
+
+function buildReferralCode(firstName: string, userId: number): string {
+  const clean = String(firstName || 'STUDY')
+    .toUpperCase()
+    .replace(/[^A-Z]/g, '')
+    .slice(0, 6) || 'STUDY';
+  return `${clean}-SY${userId}`;
+}
+
+async function resolveReferralInviter(rawCode: unknown) {
+  if (!rawCode || typeof rawCode !== 'string') return null;
+  const normalized = rawCode.trim().toUpperCase();
+  const match = normalized.match(/^[A-Z]{2,8}-SY(\d+)$/);
+  if (!match) return null;
+  const inviterId = Number(match[1]);
+  if (!Number.isInteger(inviterId) || inviterId <= 0) return null;
+  const [inviter] = await db
+    .select({ id: users.id, firstName: users.firstName })
+    .from(users)
+    .where(eq(users.id, inviterId))
+    .limit(1);
+  if (!inviter) return null;
+  if (buildReferralCode(inviter.firstName, inviter.id) !== normalized) return null;
+  return {
+    id: inviter.id,
+    firstName: inviter.firstName,
+    referralCode: normalized,
+  };
+}
+
+async function recordReferralSignup(rawCode: unknown, newUserId: number): Promise<boolean> {
+  const inviter = await resolveReferralInviter(rawCode);
+  if (!inviter || inviter.id === newUserId) return false;
+  await db
+    .insert(syncLog)
+    .values({
+      idempotencyKey: `ref_signup:${newUserId}`,
+      userId: inviter.id,
+      entityType: 'referral_signup',
+      entityId: String(newUserId),
+    })
+    .onConflictDoNothing({ target: syncLog.idempotencyKey });
+  return true;
+}
 
 // ==================== AUTH & ONBOARDING ====================
 
-app.post('/api/auth/register', async (req, res) => {
+app.post('/api/auth/register', authRateLimiter, async (req, res) => {
   try {
     await ensureSeeded();
     const {
@@ -134,6 +264,7 @@ app.post('/api/auth/register', async (req, res) => {
       examDates = {},
       dailyMinutes = 20,
       timezone = 'Africa/Lagos',
+      referralCode,
     } = req.body || {};
 
     if (!firstName || typeof firstName !== 'string' || firstName.trim().length < 2) {
@@ -194,6 +325,7 @@ app.post('/api/auth/register', async (req, res) => {
       .returning();
 
     await seedCuratedFlashcardsForUser(createdUser.id, finalSubjects);
+    await recordReferralSignup(referralCode, createdUser.id);
 
     const token = signSessionToken(createdUser);
     setSessionCookie(res, token);
@@ -213,7 +345,7 @@ app.post('/api/auth/register', async (req, res) => {
   }
 });
 
-app.post('/api/auth/login', async (req, res) => {
+app.post('/api/auth/login', authRateLimiter, async (req, res) => {
   try {
     await ensureSeeded();
     const { email, password } = req.body || {};
@@ -263,6 +395,116 @@ app.post('/api/auth/logout', (req, res) => {
   res.json({ ok: true });
 });
 
+// Personal Recovery Code status & single-use generator (stored strictly as scrypt hash)
+app.get('/api/auth/recovery-code/status', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const userId = req.authUser!.id;
+    const [existing] = await db
+      .select({ idempotencyKey: syncLog.idempotencyKey, syncedAt: syncLog.syncedAt })
+      .from(syncLog)
+      .where(eq(syncLog.idempotencyKey, `recovery_code:${userId}`))
+      .limit(1);
+    res.json({
+      configured: Boolean(existing),
+      createdAt: existing?.syncedAt || null,
+    });
+  } catch (error) {
+    console.error('Recovery code status error:', error);
+    res.status(500).json({ error: 'Could not check recovery code status.' });
+  }
+});
+
+app.post('/api/auth/recovery-code/generate', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const userId = req.authUser!.id;
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    const bytes = crypto.randomBytes(12);
+    let raw = '';
+    for (let i = 0; i < 12; i++) {
+      raw += alphabet[bytes[i] % alphabet.length];
+    }
+    const formattedCode = `${raw.slice(0, 4)}-${raw.slice(4, 8)}-${raw.slice(8, 12)}`;
+    const hashedCode = hashPassword(raw);
+    const key = `recovery_code:${userId}`;
+
+    await db.delete(syncLog).where(eq(syncLog.idempotencyKey, key));
+    await db.insert(syncLog).values({
+      idempotencyKey: key,
+      userId,
+      entityType: 'recovery_code_hash',
+      entityId: hashedCode,
+    });
+
+    res.json({
+      recoveryCode: formattedCode,
+      notice: 'Save this code in a safe notebook. It is shown only once and lets you reset a forgotten password.',
+    });
+  } catch (error) {
+    console.error('Generate recovery code error:', error);
+    res.status(500).json({ error: 'Could not generate recovery code right now.' });
+  }
+});
+
+// Rate-limited single-use password reset using personal recovery code
+app.post('/api/auth/password-reset', authRateLimiter, async (req, res) => {
+  try {
+    await ensureSeeded();
+    const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const rawCode =
+      typeof req.body?.recoveryCode === 'string'
+        ? req.body.recoveryCode.toUpperCase().replace(/[^A-Z0-9]/g, '')
+        : '';
+    const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+
+    if (!rawEmail || !rawEmail.includes('@')) {
+      return res.status(400).json({ error: 'Enter the email address for your account.' });
+    }
+    if (rawCode.length < 8) {
+      return res.status(400).json({ error: 'Enter your 12-character personal recovery code.' });
+    }
+    if (newPassword.length < 8) {
+      return res.status(400).json({ error: 'New password must be at least 8 characters long.' });
+    }
+
+    const [user] = await db
+      .select()
+      .from(users)
+      .where(eq(users.email, rawEmail))
+      .limit(1);
+
+    if (!user) {
+      return res.status(400).json({ error: 'Email or recovery code is invalid. Please double-check both.' });
+    }
+
+    const key = `recovery_code:${user.id}`;
+    const [storedRow] = await db
+      .select()
+      .from(syncLog)
+      .where(and(eq(syncLog.idempotencyKey, key), eq(syncLog.entityType, 'recovery_code_hash')))
+      .limit(1);
+
+    if (!storedRow || !verifyPassword(rawCode, storedRow.entityId)) {
+      return res.status(400).json({ error: 'Email or recovery code is invalid. Please double-check both.' });
+    }
+
+    await db
+      .update(users)
+      .set({ passwordHash: hashPassword(newPassword) })
+      .where(eq(users.id, user.id));
+
+    // Invalidate recovery code after single successful reset
+    await db.delete(syncLog).where(eq(syncLog.idempotencyKey, key));
+
+    res.json({
+      ok: true,
+      message: 'Password updated securely. Sign in with your new password and generate a fresh recovery code in Settings.',
+    });
+  } catch (error) {
+    console.error('Password reset error:', error);
+    res.status(500).json({ error: 'Could not reset password right now. Please try again.' });
+  }
+});
+
 const handleGetMe = async (req: AuthRequest, res: express.Response) => {
   try {
     await ensureSeeded();
@@ -292,6 +534,91 @@ const handleGetMe = async (req: AuthRequest, res: express.Response) => {
 
 app.get('/api/me', requireAuth, handleGetMe);
 app.get('/api/auth/me', requireAuth, handleGetMe);
+
+// Public classmate referral code lookup (non-PII: first name only)
+app.get('/api/referrals/lookup', async (req, res) => {
+  try {
+    await ensureSeeded();
+    const inviter = await resolveReferralInviter(req.query.code);
+    if (!inviter) {
+      return res.json({ valid: false });
+    }
+    res.json({
+      valid: true,
+      inviterFirstName: inviter.firstName,
+      referralCode: inviter.referralCode,
+    });
+  } catch (error) {
+    console.error('Referral lookup error:', error);
+    res.status(500).json({ error: 'Could not verify invite code.' });
+  }
+});
+
+// Idempotent referral claim (used after Firebase Google sign-in on first arrival)
+app.post('/api/referrals/claim', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    await ensureSeeded();
+    const userId = req.authUser!.id;
+    const { referralCode } = req.body || {};
+    const recorded = await recordReferralSignup(referralCode, userId);
+    res.json({ recorded });
+  } catch (error) {
+    console.error('Referral claim error:', error);
+    res.status(500).json({ error: 'Could not claim referral.' });
+  }
+});
+
+// Authenticated student's Study Squad & referral progress
+app.get('/api/referrals/me', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    await ensureSeeded();
+    const user = req.authUser!;
+    const referralCode = buildReferralCode(user.firstName, user.id);
+
+    const rows = await db
+      .select({
+        entityId: syncLog.entityId,
+        syncedAt: syncLog.syncedAt,
+      })
+      .from(syncLog)
+      .where(and(eq(syncLog.userId, user.id), eq(syncLog.entityType, 'referral_signup')))
+      .orderBy(desc(syncLog.syncedAt));
+
+    const invitedIds = rows
+      .map((r) => Number(r.entityId))
+      .filter((id) => Number.isInteger(id) && id > 0);
+
+    let nameById = new Map<number, string>();
+    if (invitedIds.length > 0) {
+      const invitedUsers = await db
+        .select({ id: users.id, firstName: users.firstName })
+        .from(users)
+        .where(inArray(users.id, invitedIds));
+      nameById = new Map(invitedUsers.map((u) => [u.id, u.firstName]));
+    }
+
+    const invitedClassmates = rows
+      .map((r) => {
+        const uid = Number(r.entityId);
+        const name = nameById.get(uid);
+        if (!name) return null;
+        return {
+          firstName: name,
+          joinedAt: r.syncedAt.toISOString(),
+        };
+      })
+      .filter((item): item is { firstName: string; joinedAt: string } => item !== null);
+
+    res.json({
+      referralCode,
+      invitedCount: invitedClassmates.length,
+      invitedClassmates: invitedClassmates.slice(0, 12),
+    });
+  } catch (error) {
+    console.error('Referral summary error:', error);
+    res.status(500).json({ error: 'Could not load study squad invites.' });
+  }
+});
 
 // Offline study pack bundle endpoint (downloads verified questions + due flashcards for zero-data study)
 app.get('/api/offline-pack', requireAuth, async (req: AuthRequest, res) => {
@@ -486,42 +813,76 @@ app.post('/api/auth/change-password', requireAuth, async (req: AuthRequest, res)
 
 // ==================== PUBLIC COVERAGE & SKILLS ====================
 
-app.get('/api/coverage', async (_req, res) => {
-  try {
-    await ensureSeeded();
-    const published = await listPublishedQuestions();
-    const allSkills = await db.select().from(skills);
+let coverageCache: { payload: Record<string, unknown>; expiresAt: number } | null = null;
+let coverageInflight: Promise<Record<string, unknown>> | null = null;
+const COVERAGE_CACHE_TTL_MS = 120_000;
 
-    const bySubject: Record<
+async function buildCoveragePayload(): Promise<Record<string, unknown>> {
+  const now = Date.now();
+  if (coverageCache && now < coverageCache.expiresAt) {
+    return coverageCache.payload;
+  }
+  if (coverageInflight) {
+    return coverageInflight;
+  }
+
+  coverageInflight = (async () => {
+    await ensureSeeded();
+    const [published, allSkills] = await Promise.all([
+      listPublishedQuestions(),
+      db.select().from(skills),
+    ]);
+
+    const bySubject = new Map<
       string,
       {
         subject: string;
         publishedCount: number;
-        topics: Array<{ topic: string; count: number; verified: boolean }>;
+        topicMap: Map<string, { topic: string; count: number; verified: boolean }>;
       }
-    > = {};
+    >();
 
     for (const q of published) {
-      if (!bySubject[q.subject]) {
-        bySubject[q.subject] = { subject: q.subject, publishedCount: 0, topics: [] };
+      let entry = bySubject.get(q.subject);
+      if (!entry) {
+        entry = { subject: q.subject, publishedCount: 0, topicMap: new Map() };
+        bySubject.set(q.subject, entry);
       }
-      bySubject[q.subject].publishedCount += 1;
-      const existingTopic = bySubject[q.subject].topics.find((t) => t.topic === q.topic);
+      entry.publishedCount += 1;
+      const existingTopic = entry.topicMap.get(q.topic);
       if (existingTopic) {
         existingTopic.count += 1;
       } else {
-        bySubject[q.subject].topics.push({ topic: q.topic, count: 1, verified: true });
+        entry.topicMap.set(q.topic, { topic: q.topic, count: 1, verified: true });
       }
     }
 
-    res.set('Cache-Control', 'public, max-age=120');
-    res.json({
+    const payload = {
       totalPublished: published.length,
-      coveredSubjects: Object.values(bySubject),
+      coveredSubjects: Array.from(bySubject.values()).map((s) => ({
+        subject: s.subject,
+        publishedCount: s.publishedCount,
+        topics: Array.from(s.topicMap.values()),
+      })),
       uncoveredSubjects: UNCOVERED_SUBJECTS,
       skills: allSkills,
       pilotStudy: PILOT_STUDY_DATA,
-    });
+    };
+
+    coverageCache = { payload, expiresAt: Date.now() + COVERAGE_CACHE_TTL_MS };
+    return payload;
+  })().finally(() => {
+    coverageInflight = null;
+  });
+
+  return coverageInflight;
+}
+
+app.get('/api/coverage', async (_req, res) => {
+  try {
+    const payload = await buildCoveragePayload();
+    res.set('Cache-Control', 'public, max-age=120');
+    res.json(payload);
   } catch (error) {
     console.error('Coverage error:', error);
     res.status(500).json({ error: 'Unable to load content coverage.' });
@@ -1141,26 +1502,25 @@ app.get('/api/questions', requireAuth, async (req: AuthRequest, res) => {
     if (skillId && skillId !== 'all') items = items.filter((q) => q.skillId === skillId);
     if (filter === 'unseen') items = items.filter((q) => !seenIds.has(q.id));
     if (filter === 'mistakes') items = items.filter((q) => missedIds.has(q.id));
+    let sorted: typeof items;
     if (typeof search === 'string' && search.trim().length > 0) {
-      const qLower = search.trim().toLowerCase();
-      items = items.filter(
-        (q) =>
-          q.stem.toLowerCase().includes(qLower) ||
-          q.subject.toLowerCase().includes(qLower) ||
-          q.topic.toLowerCase().includes(qLower) ||
-          q.syllabusRef.toLowerCase().includes(qLower)
-      );
+      const skillNameById = new Map(SEED_SKILLS.map((sk) => [sk.id, sk.name]));
+      sorted = rankQuestionsBySearch(items, {
+        query: search,
+        seenIds,
+        skillNameById,
+      });
+    } else {
+      // Prioritize flagship items first, then unseen items, so sessions start strong & varied
+      sorted = [...items].sort((a, b) => {
+        const aGen = a.id.startsWith('q_gen_') ? 1 : 0;
+        const bGen = b.id.startsWith('q_gen_') ? 1 : 0;
+        if (aGen !== bGen) return aGen - bGen;
+        const aSeen = seenIds.has(a.id) ? 1 : 0;
+        const bSeen = seenIds.has(b.id) ? 1 : 0;
+        return aSeen - bSeen;
+      });
     }
-
-    // Prioritize flagship items first, then unseen items, so sessions start strong & varied
-    const sorted = [...items].sort((a, b) => {
-      const aGen = a.id.startsWith('q_gen_') ? 1 : 0;
-      const bGen = b.id.startsWith('q_gen_') ? 1 : 0;
-      if (aGen !== bGen) return aGen - bGen;
-      const aSeen = seenIds.has(a.id) ? 1 : 0;
-      const bSeen = seenIds.has(b.id) ? 1 : 0;
-      return aSeen - bSeen;
-    });
 
     const limit = Math.min(200, Math.max(1, Number(rawLimit) || 40));
     const offset = Math.max(0, Number(rawOffset) || 0);
@@ -1201,6 +1561,8 @@ app.post('/api/attempts', requireAuth, async (req: AuthRequest, res) => {
       idempotencyKey = null,
       teacherReviewFlag = false,
       attemptedAt = null,
+      isRetry: explicitRetry = false,
+      originalAttemptId = null,
     } = req.body || {};
 
     if (!questionId) {
@@ -1229,14 +1591,34 @@ app.post('/api/attempts', requireAuth, async (req: AuthRequest, res) => {
     }
     const q = mapQuestionRow(qRow);
 
+    // Enforce strict subject-skill consistency before persisting attempts or updating adaptive mastery
+    const [skillRow] = await db
+      .select()
+      .from(skills)
+      .where(eq(skills.id, q.skillId))
+      .limit(1);
+    if (
+      !skillRow ||
+      skillRow.subject.trim().toLowerCase() !== q.subject.trim().toLowerCase()
+    ) {
+      return res.status(422).json({
+        error:
+          'This question has a subject/skill metadata mismatch and cannot be recorded until reviewed.',
+      });
+    }
+
     const priorOnSameQ = await db
       .select()
       .from(attempts)
-      .where(and(eq(attempts.userId, userId), eq(attempts.questionId, q.id)));
+      .where(and(eq(attempts.userId, userId), eq(attempts.questionId, q.id)))
+      .orderBy(desc(attempts.attemptedAt));
 
     const isNewQuestion = priorOnSameQ.length === 0;
+    const isRetry = Boolean(explicitRetry) || !isNewQuestion;
+    const resolvedOriginalAttemptId =
+      originalAttemptId ?? (priorOnSameQ.length > 0 ? priorOnSameQ[priorOnSameQ.length - 1].id : null);
     const resolvedAttemptMode: AttemptMode =
-      !isNewQuestion && priorOnSameQ.some((a) => a.outcome === 'incorrect' && a.sessionType === 'guided')
+      isRetry && priorOnSameQ.some((a) => a.outcome === 'incorrect')
         ? 'retry_after_explanation'
         : (attemptMode as AttemptMode);
 
@@ -1299,6 +1681,8 @@ app.post('/api/attempts', requireAuth, async (req: AuthRequest, res) => {
         hintsUsed: Number(hintsUsed) || 0,
         helpType: helpType as HelpType,
         isNewQuestion,
+        isRetry,
+        originalAttemptId: resolvedOriginalAttemptId,
         attemptMode: resolvedAttemptMode,
         sessionType,
         timeSpentMs: Number(timeSpentMs) || 0,
@@ -1362,6 +1746,10 @@ app.post('/api/attempts', requireAuth, async (req: AuthRequest, res) => {
     res.status(201).json({
       attempt: inserted,
       outcome,
+      isRetry,
+      originalAttemptId: resolvedOriginalAttemptId,
+      unresolved: q.conflictStatus === 'unresolved',
+      conflictNote: q.conflictNote || null,
       selectedExplanation:
         selectedOption && q.optionExplanations[selectedOption]
           ? q.optionExplanations[selectedOption]
@@ -1399,7 +1787,10 @@ app.post('/api/sync/attempts', requireAuth, async (req: AuthRequest, res) => {
       .limit(1);
 
     const insertedIds: number[] = [];
+    const skippedMismatches: string[] = [];
     const touchedSkills = new Set<string>();
+    const allSkillRows = await db.select().from(skills);
+    const skillSubjectById = new Map(allSkillRows.map((s) => [s.id, s.subject.trim().toLowerCase()]));
 
     for (const item of toInsert) {
       const p: Record<string, any> = item.payload || item;
@@ -1410,16 +1801,50 @@ app.post('/api/sync/attempts', requireAuth, async (req: AuthRequest, res) => {
         .limit(1);
       if (!qRow) continue;
       const q = mapQuestionRow(qRow);
-      const outcome: AttemptOutcome =
-        p.attemptMode === 'skip'
-          ? 'skipped'
-          : p.selectedOption === q.correctOption
-            ? 'correct'
-            : 'incorrect';
-      const misconceptionId =
-        outcome === 'incorrect' && p.selectedOption
-          ? q.optionExplanations[p.selectedOption]?.misconceptionId || null
-          : null;
+
+      // Enforce strict subject-skill consistency identically to live POST /api/attempts
+      const expectedSkillSubject = skillSubjectById.get(q.skillId);
+      if (!expectedSkillSubject || expectedSkillSubject !== q.subject.trim().toLowerCase()) {
+        skippedMismatches.push(item.idempotencyKey);
+        continue;
+      }
+
+      const priorOnSameQ = await db
+        .select({ id: attempts.id, outcome: attempts.outcome })
+        .from(attempts)
+        .where(and(eq(attempts.userId, userId), eq(attempts.questionId, q.id)))
+        .orderBy(desc(attempts.attemptedAt));
+
+      const isNewQuestion = priorOnSameQ.length === 0 && !Boolean(p.isRetry);
+      const isRetry = Boolean(p.isRetry) || !isNewQuestion;
+      const resolvedAttemptMode: AttemptMode =
+        isRetry && priorOnSameQ.some((a) => a.outcome === 'incorrect')
+          ? 'retry_after_explanation'
+          : ((p.attemptMode || 'independent') as AttemptMode);
+
+      let outcome: AttemptOutcome = 'incorrect';
+      let marksEarned: number | null = null;
+      let marksTotal: number | null = null;
+      let teacherReviewFlag = Boolean(p.teacherReviewFlag);
+      let misconceptionId: string | null = null;
+
+      if (q.format === 'wassce_theory' && q.markingScheme) {
+        const theoryReport = gradeTheoryResponse(String(p.writtenWork || ''), q.markingScheme);
+        marksEarned = theoryReport.marksEarned;
+        marksTotal = theoryReport.marksTotal;
+        outcome = theoryReport.marksEarned === theoryReport.marksTotal ? 'correct' : 'incorrect';
+        teacherReviewFlag = teacherReviewFlag || theoryReport.uncertainMarking;
+        if (outcome === 'incorrect') {
+          misconceptionId = q.optionExplanations.THEORY?.misconceptionId || 'theory_missing_step';
+        }
+      } else if (p.attemptMode === 'skip') {
+        outcome = 'skipped';
+      } else {
+        outcome = p.selectedOption === q.correctOption ? 'correct' : 'incorrect';
+        if (outcome === 'incorrect' && p.selectedOption) {
+          misconceptionId = q.optionExplanations[p.selectedOption]?.misconceptionId || null;
+        }
+      }
 
       const [row] = await db
         .insert(attempts)
@@ -1431,11 +1856,15 @@ app.post('/api/sync/attempts', requireAuth, async (req: AuthRequest, res) => {
           writtenWork: p.writtenWork || null,
           misconceptionId,
           outcome,
+          marksEarned,
+          marksTotal,
+          teacherReviewFlag,
           selfExplanation: p.selfExplanation || null,
           hintsUsed: Number(p.hintsUsed) || 0,
           helpType: p.helpType || 'worked_steps',
-          isNewQuestion: Boolean(p.isNewQuestion ?? true),
-          attemptMode: p.attemptMode || 'independent',
+          isNewQuestion,
+          isRetry,
+          attemptMode: resolvedAttemptMode,
           sessionType: p.sessionType || 'guided',
           timeSpentMs: Number(p.timeSpentMs) || 0,
           idempotencyKey: item.idempotencyKey,
@@ -1467,7 +1896,10 @@ app.post('/api/sync/attempts', requireAuth, async (req: AuthRequest, res) => {
     res.json({
       syncedCount: insertedIds.length,
       duplicatesSkippedCount: duplicatesSkipped.length,
-      syncedKeys: toInsert.map((i: any) => i.idempotencyKey),
+      mismatchesRejectedCount: skippedMismatches.length,
+      syncedKeys: toInsert
+        .map((i: any) => i.idempotencyKey)
+        .filter((k: string) => !skippedMismatches.includes(k)),
       duplicateKeys: duplicatesSkipped,
     });
   } catch (error) {
@@ -1490,13 +1922,15 @@ app.get('/api/mistakes', requireAuth, async (req: AuthRequest, res) => {
 
     const published = await listPublishedQuestions();
     const allSkills = await db.select().from(skills);
+    const questionById = new Map(published.map((item) => [item.id, item]));
+    const skillById = new Map(allSkills.map((s) => [s.id, s]));
 
     const misses = allAttempts.filter((a) => a.outcome === 'incorrect');
     const items = misses.map((miss) => {
-      const q = published.find((item) => item.id === miss.questionId);
-      const skill = allSkills.find((s) => s.id === miss.skillId);
+      const q = questionById.get(miss.questionId);
+      const skill = skillById.get(miss.skillId);
       const twin = q?.twinQuestionId
-        ? published.find((item) => item.id === q.twinQuestionId) || null
+        ? questionById.get(q.twinQuestionId) || null
         : published.find((item) => item.skillId === miss.skillId && item.id !== miss.questionId) || null;
 
       // Did the student later solve a DIFFERENT question on the same skill independently?
@@ -1509,6 +1943,11 @@ app.get('/api/mistakes', requireAuth, async (req: AuthRequest, res) => {
           later.attemptedAt.getTime() > miss.attemptedAt.getTime()
       );
 
+      const theoryReport =
+        q?.format === 'wassce_theory' && q.markingScheme && miss.writtenWork
+          ? gradeTheoryResponse(miss.writtenWork, q.markingScheme)
+          : null;
+
       return {
         attemptId: miss.id,
         attemptedAt: miss.attemptedAt.toISOString(),
@@ -1517,9 +1956,14 @@ app.get('/api/mistakes', requireAuth, async (req: AuthRequest, res) => {
         skillName: skill?.name || miss.skillId,
         subject: q?.subject || '',
         topic: q?.topic || '',
+        format: q?.format || 'mcq',
         stem: q?.stem || '',
         selectedOption: miss.selectedOption,
         writtenWork: miss.writtenWork,
+        marksEarned: miss.marksEarned,
+        marksTotal: miss.marksTotal,
+        teacherFeedback: miss.teacherFeedback || null,
+        theoryReport,
         correctOption: q?.correctOption || '',
         chosenExplanation:
           miss.selectedOption && q?.optionExplanations
@@ -1685,6 +2129,23 @@ app.get('/api/papers/catalogue', requireAuth, async (req: AuthRequest, res) => {
     await ensureSeeded();
     const userId = req.authUser!.id;
     const exam: 'UTME' | 'WASSCE' = req.query.exam === 'WASSCE' ? 'WASSCE' : 'UTME';
+    const mode: 'subject' | 'year' = req.query.mode === 'year' ? 'year' : 'subject';
+    const completeOnly = req.query.completeOnly === 'true' || req.query.completeOnly === '1';
+    const rawFrom = Number(req.query.fromYear || PAPER_START_YEAR);
+    const rawTo = Number(req.query.toYear || PAPER_END_YEAR);
+    const fromYear = Math.max(PAPER_START_YEAR, Math.min(PAPER_END_YEAR, Number.isFinite(rawFrom) ? rawFrom : PAPER_START_YEAR));
+    const toYear = Math.max(fromYear, Math.min(PAPER_END_YEAR, Number.isFinite(rawTo) ? rawTo : PAPER_END_YEAR));
+    const selectedYear = Math.max(
+      PAPER_START_YEAR,
+      Math.min(PAPER_END_YEAR, Number(req.query.year) || 2024)
+    );
+    const rawPart = String(req.query.paperPart || 'paper1_objective');
+    const paperPart =
+      rawPart === 'paper2_theory' || rawPart === 'paper3_practical'
+        ? rawPart
+        : 'paper1_objective';
+    const topicFilter = String(req.query.topic || '').trim();
+
     const published = await listPublishedQuestions();
     const coveredSubjects = Array.from(
       new Set(published.filter((q) => q.options !== null).map((q) => q.subject))
@@ -1698,26 +2159,115 @@ app.get('/api/papers/catalogue', requireAuth, async (req: AuthRequest, res) => {
       .select({
         questionId: attempts.questionId,
         outcome: attempts.outcome,
+        isRetry: attempts.isRetry,
       })
       .from(attempts)
       .where(eq(attempts.userId, userId));
 
-    const latestOutcomeByQuestion = new Map<string, string>();
+    const firstOutcomeByQuestion = new Map<string, string>();
     for (const row of userAttempts) {
-      latestOutcomeByQuestion.set(row.questionId, row.outcome);
+      if (!row.isRetry || !firstOutcomeByQuestion.has(row.questionId)) {
+        firstOutcomeByQuestion.set(row.questionId, row.outcome);
+      }
     }
 
-    const papers = PAPER_YEARS.map((year) => {
+    const filteredPublished = topicFilter
+      ? published.filter((q) => q.topic.toLowerCase().includes(topicFilter.toLowerCase()))
+      : published;
+
+    // Year-first navigation: pick a year (e.g. 2010) and see every subject & paper available that year
+    if (mode === 'year') {
+      const yearSubjects = coveredSubjects.map((subj) => {
+        const assembled = assembleAnnualPaperQuestions({
+          subject: subj,
+          exam,
+          year: selectedYear,
+          paperPart,
+          publishedQuestions: filteredPublished,
+        });
+        let attemptedCount = 0;
+        let correctCount = 0;
+        for (const q of assembled.questions) {
+          const outcome = firstOutcomeByQuestion.get(q.id);
+          if (outcome) {
+            attemptedCount += 1;
+            if (outcome === 'correct') correctCount += 1;
+          }
+        }
+        return {
+          year: selectedYear,
+          exam,
+          subject: subj,
+          paperPart: assembled.paperPart,
+          paperType: assembled.paperType,
+          completenessStatus: assembled.completenessStatus,
+          keyAuthority: assembled.keyAuthority,
+          provenanceLabel: assembled.provenanceLabel,
+          missingNotes: assembled.missingNotes,
+          unresolvedCount: assembled.unresolvedCount,
+          questionCount: assembled.questions.length,
+          durationSeconds: assembled.durationSeconds,
+          topicCount: new Set(assembled.questions.map((q) => q.topic)).size,
+          attemptedCount,
+          correctCount,
+        };
+      });
+
+      const visibleYearPapers = completeOnly
+        ? yearSubjects.filter((p) => p.completenessStatus === 'complete_paper')
+        : yearSubjects;
+
+      const missingDiagramCount = filteredPublished.filter(
+        (q) => /diagram|figure|graph|shown above|shown below/i.test(q.stem) && !q.diagramNote?.trim()
+      ).length;
+
+      return res.json({
+        mode: 'year',
+        exam,
+        year: selectedYear,
+        subject,
+        paperPart,
+        startYear: PAPER_START_YEAR,
+        endYear: PAPER_END_YEAR,
+        coveredSubjects,
+        licensedYearsCount: yearSubjects.filter((p) => p.paperType === 'licensed_past_paper').length,
+        subjectTheoryCount: published.filter((q) => q.format === 'wassce_theory').length,
+        subjectPracticalCount: published.filter((q) => q.format === 'practical_style').length,
+        availableTopics: Array.from(new Set(published.map((q) => q.topic))).sort(),
+        coverageSummary: {
+          requestedScope: `${exam} ${selectedYear} — All ${coveredSubjects.length} Subjects (${paperPart.replace(/_/g, ' ')})`,
+          requestedYearsSpan: 1,
+          completePapersCount: yearSubjects.filter((p) => p.completenessStatus === 'complete_paper').length,
+          partialPapersCount: yearSubjects.filter((p) => p.completenessStatus === 'partial_paper').length,
+          yearCollectionsCount: yearSubjects.filter((p) => p.completenessStatus === 'year_collection').length,
+          originalPracticeCount: yearSubjects.filter((p) => p.completenessStatus === 'original_practice').length,
+          missingLicensedSubjects: yearSubjects
+            .filter((p) => p.paperType !== 'licensed_past_paper')
+            .map((p) => p.subject),
+          missingLicensedYears: yearSubjects.some((p) => p.paperType === 'licensed_past_paper')
+            ? []
+            : [selectedYear],
+          missingDiagramCount,
+          unresolvedCount: yearSubjects.reduce((acc, p) => acc + p.unresolvedCount, 0),
+        },
+        papers: visibleYearPapers,
+      });
+    }
+
+    // Subject-first navigation across exact requested year range (e.g. 2010–2025 = 16 years)
+    const yearsInScope = PAPER_YEARS.filter((yr) => yr >= fromYear && yr <= toYear);
+    const allPapersInRange = yearsInScope.map((year) => {
       const assembled = assembleAnnualPaperQuestions({
         subject,
         exam,
         year,
-        publishedQuestions: published,
+        paperPart,
+        publishedQuestions: filteredPublished,
       });
       let attemptedCount = 0;
       let correctCount = 0;
       for (const q of assembled.questions) {
-        const outcome = latestOutcomeByQuestion.get(q.id);
+        const outcome = firstOutcomeByQuestion.get(q.id);
         if (outcome) {
           attemptedCount += 1;
           if (outcome === 'correct') correctCount += 1;
@@ -1728,8 +2278,13 @@ app.get('/api/papers/catalogue', requireAuth, async (req: AuthRequest, res) => {
         year,
         exam,
         subject,
+        paperPart: assembled.paperPart,
         paperType: assembled.paperType,
+        completenessStatus: assembled.completenessStatus,
+        keyAuthority: assembled.keyAuthority,
         provenanceLabel: assembled.provenanceLabel,
+        missingNotes: assembled.missingNotes,
+        unresolvedCount: assembled.unresolvedCount,
         questionCount: assembled.questions.length,
         durationSeconds: assembled.durationSeconds,
         topicCount,
@@ -1738,28 +2293,182 @@ app.get('/api/papers/catalogue', requireAuth, async (req: AuthRequest, res) => {
       };
     });
 
-    const licensedYearsCount = papers.filter((p) => p.paperType === 'licensed_past_paper').length;
+    const visiblePapers = completeOnly
+      ? allPapersInRange.filter((p) => p.completenessStatus === 'complete_paper')
+      : allPapersInRange;
+
+    const licensedYearsCount = allPapersInRange.filter((p) => p.paperType === 'licensed_past_paper').length;
     const subjectTheoryCount = published.filter(
       (q) => q.subject === subject && q.format === 'wassce_theory'
     ).length;
     const subjectPracticalCount = published.filter(
       (q) => q.subject === subject && q.format === 'practical_style'
     ).length;
+    const availableTopics = Array.from(
+      new Set(published.filter((q) => q.subject === subject).map((q) => q.topic))
+    ).sort();
+    const missingDiagramCount = published.filter(
+      (q) =>
+        q.subject === subject &&
+        /diagram|figure|graph|shown above|shown below/i.test(q.stem) &&
+        !q.diagramNote?.trim()
+    ).length;
+
+    res.json({
+      mode: 'subject',
+      exam,
+      subject,
+      paperPart,
+      fromYear,
+      toYear,
+      startYear: PAPER_START_YEAR,
+      endYear: PAPER_END_YEAR,
+      coveredSubjects,
+      availableTopics,
+      licensedYearsCount,
+      subjectTheoryCount,
+      subjectPracticalCount,
+      coverageSummary: {
+        requestedScope: `${exam} ${subject} (${fromYear}–${toYear}, ${yearsInScope.length} year${yearsInScope.length === 1 ? '' : 's'})`,
+        requestedYearsSpan: yearsInScope.length,
+        completePapersCount: allPapersInRange.filter((p) => p.completenessStatus === 'complete_paper').length,
+        partialPapersCount: allPapersInRange.filter((p) => p.completenessStatus === 'partial_paper').length,
+        yearCollectionsCount: allPapersInRange.filter((p) => p.completenessStatus === 'year_collection').length,
+        originalPracticeCount: allPapersInRange.filter((p) => p.completenessStatus === 'original_practice').length,
+        missingLicensedYears: allPapersInRange
+          .filter((p) => p.paperType !== 'licensed_past_paper')
+          .map((p) => p.year),
+        missingDiagramCount,
+        unresolvedCount: allPapersInRange.reduce((acc, p) => acc + p.unresolvedCount, 0),
+      },
+      papers: visiblePapers,
+    });
+  } catch (error) {
+    console.error('Annual papers catalogue error:', error);
+    res.status(500).json({ error: 'Could not load paper archive catalogue.' });
+  }
+});
+
+// Mixed or topic-filtered practice set across an inclusive year range (e.g. JAMB Physics 2010–2025, 10 mixed questions)
+app.get('/api/papers/range', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    await ensureSeeded();
+    const exam: 'UTME' | 'WASSCE' = req.query.exam === 'WASSCE' ? 'WASSCE' : 'UTME';
+    const subject = String(req.query.subject || 'Physics');
+    const rawFrom = Number(req.query.fromYear || 2010);
+    const rawTo = Number(req.query.toYear || 2025);
+    const fromYear = Math.max(PAPER_START_YEAR, Math.min(PAPER_END_YEAR, Number.isFinite(rawFrom) ? rawFrom : 2010));
+    const toYear = Math.max(fromYear, Math.min(PAPER_END_YEAR, Number.isFinite(rawTo) ? rawTo : 2025));
+    const count = Math.max(5, Math.min(60, Number(req.query.count) || 10));
+    const topicFilter = String(req.query.topic || '').trim();
+    const completeOnly = req.query.completeOnly === 'true' || req.query.completeOnly === '1';
+    const includeOriginal = req.query.includeOriginal !== 'false';
+
+    const published = await listPublishedQuestions();
+    const yearsSpan = toYear - fromYear + 1;
+
+    // 1. Check genuine licensed past questions in the requested year range first
+    const licensedInRange = published.filter(
+      (q) =>
+        q.sourceType === 'licensed_past_question' &&
+        q.subject === subject &&
+        q.exam === exam &&
+        q.year !== null &&
+        q.year >= fromYear &&
+        q.year <= toYear &&
+        q.options !== null &&
+        (!topicFilter || q.topic.toLowerCase().includes(topicFilter.toLowerCase())) &&
+        (!completeOnly || q.completenessStatus === 'complete_paper')
+    );
+
+    const verifiedYearsSet = new Set(licensedInRange.map((q) => q.year!));
+    const missingLicensedYears: number[] = [];
+    for (let y = fromYear; y <= toYear; y += 1) {
+      if (!verifiedYearsSet.has(y)) missingLicensedYears.push(y);
+    }
+
+    let selected = [...licensedInRange];
+    let usedOriginalPractice = false;
+
+    if (selected.length < count && includeOriginal && !completeOnly) {
+      const originalPool = published
+        .filter(
+          (q) =>
+            q.sourceType !== 'licensed_past_question' &&
+            q.subject === subject &&
+            q.options !== null &&
+            (!topicFilter || q.topic.toLowerCase().includes(topicFilter.toLowerCase()))
+        )
+        .sort((a, b) => a.id.localeCompare(b.id));
+
+      // Spread evenly across skills/topics for a mixed range set
+      const bySkill = new Map<string, QuestionRecord[]>();
+      for (const q of originalPool) {
+        const list = bySkill.get(q.skillId) || [];
+        list.push(q);
+        bySkill.set(q.skillId, list);
+      }
+      const keys = Array.from(bySkill.keys()).sort();
+      const needed = count - selected.length;
+      const pickedIds = new Set(selected.map((q) => q.id));
+      let idx = 0;
+      while (selected.length < count && keys.length > 0) {
+        let progressed = false;
+        for (const k of keys) {
+          const bucket = bySkill.get(k)!;
+          if (idx < bucket.length && selected.length < count) {
+            const candidate = bucket[idx];
+            if (!pickedIds.has(candidate.id)) {
+              pickedIds.add(candidate.id);
+              selected.push(candidate);
+              progressed = true;
+            }
+          }
+        }
+        if (!progressed || selected.length >= licensedInRange.length + needed) break;
+        idx += 1;
+      }
+      if (selected.length > licensedInRange.length) {
+        usedOriginalPractice = true;
+      }
+    }
+
+    selected = selected.slice(0, count);
+    const unresolvedCount = selected.filter((q) => q.conflictStatus === 'unresolved').length;
 
     res.json({
       exam,
       subject,
-      startYear: PAPER_START_YEAR,
-      endYear: PAPER_END_YEAR,
-      coveredSubjects,
-      licensedYearsCount,
-      subjectTheoryCount,
-      subjectPracticalCount,
-      papers,
+      fromYear,
+      toYear,
+      yearsSpan,
+      topic: topicFilter || null,
+      completeOnly,
+      completenessStatus:
+        licensedInRange.length === 0
+          ? 'original_practice'
+          : missingLicensedYears.length === 0
+            ? 'year_collection'
+            : 'partial_paper',
+      provenanceLabel:
+        licensedInRange.length > 0 && !usedOriginalPractice
+          ? `${exam} ${subject} Verified Range (${fromYear}–${toYear})`
+          : `Original Practice Mix — ${exam} ${subject} (${fromYear}–${toYear} Syllabus Scope)`,
+      coverageNotice: {
+        requestedScope: `${exam} ${subject}, ${fromYear}–${toYear} (${yearsSpan} years${topicFilter ? `, topic: ${topicFilter}` : ''})`,
+        verifiedLicensedCount: licensedInRange.length,
+        originalPracticeCount: selected.length - Math.min(selected.length, licensedInRange.length),
+        missingLicensedYears,
+        unresolvedCount,
+        usedOriginalPractice,
+      },
+      questionCount: selected.length,
+      durationSeconds: selected.length * (exam === 'UTME' ? 45 : 60),
+      questions: selected,
     });
   } catch (error) {
-    console.error('Annual papers catalogue error:', error);
-    res.status(500).json({ error: 'Could not load 2000–2026 annual papers catalogue.' });
+    console.error('Range practice error:', error);
+    res.status(500).json({ error: 'Could not assemble year-range practice set.' });
   }
 });
 
@@ -1798,7 +2507,11 @@ app.get('/api/papers/:year', requireAuth, async (req: AuthRequest, res) => {
       year: assembled.year,
       paperPart: assembled.paperPart,
       paperType: assembled.paperType,
+      completenessStatus: assembled.completenessStatus,
+      keyAuthority: assembled.keyAuthority,
       provenanceLabel: assembled.provenanceLabel,
+      missingNotes: assembled.missingNotes,
+      unresolvedCount: assembled.unresolvedCount,
       questionCount: assembled.questions.length,
       durationSeconds: assembled.durationSeconds,
       questions: assembled.questions,
@@ -2100,6 +2813,40 @@ app.post('/api/mocks/:id/submit', requireAuth, async (req: AuthRequest, res) => 
       .map((id) => publishedMap.get(id))
       .filter((q): q is (typeof published)[number] => Boolean(q));
 
+    // Immutable submission guard: once submitted, return saved grade & review without allowing answer overwrites
+    if (session.submittedAt) {
+      const [existingProfile] = await db
+        .select()
+        .from(studentProfiles)
+        .where(eq(studentProfiles.userId, userId))
+        .limit(1);
+      const savedAnswers = (session.answers || {}) as Record<string, string>;
+      const savedTimes = (session.timeByQuestionMs || {}) as Record<string, number>;
+      const savedBreakdown = (session.scoreBreakdown || {}) as Record<
+        string,
+        { correct: number; total: number }
+      >;
+      const savedEstimate = calculateUtmeScoreRange(
+        [
+          {
+            exam: session.exam,
+            subjects: session.subjects,
+            submittedAt: session.submittedAt.toISOString(),
+            scoreBreakdown: savedBreakdown,
+          },
+        ],
+        existingProfile?.utmeTarget || 300
+      );
+      const savedPacing = computePacingAudit(sessionQuestions, savedAnswers, savedTimes);
+      return res.json({
+        alreadySubmitted: true,
+        mock: session,
+        utmeEstimate: savedEstimate,
+        pacingAudit: savedPacing,
+        questions: sanitizeMockQuestionsForClient(sessionQuestions, true),
+      });
+    }
+
     const cleanTimes: Record<string, number> = {};
     if (timeByQuestionMs && typeof timeByQuestionMs === 'object') {
       for (const [qId, ms] of Object.entries(timeByQuestionMs)) {
@@ -2248,10 +2995,6 @@ app.get('/api/progress', requireAuth, async (req: AuthRequest, res) => {
     const allSkills = await db.select().from(skills);
     const published = await listPublishedQuestions();
 
-    // First-attempt accuracy (only counting isNewQuestion=true and non-skipped)
-    const firstAttempts = allAttempts.filter((a) => a.isNewQuestion && a.outcome !== 'skipped');
-    const firstCorrect = firstAttempts.filter((a) => a.outcome === 'correct').length;
-
     // Recurring mistakes (>= 2 occurrences of same misconceptionId)
     const misconceptionCounts: Record<string, { count: number; skillId: string; questionId: string }> = {};
     for (const a of allAttempts) {
@@ -2279,6 +3022,7 @@ app.get('/api/progress', requireAuth, async (req: AuthRequest, res) => {
           label: opt?.misconceptionLabel || id.replace(/_/g, ' '),
           count: info.count,
           subject: skill?.subject || '',
+          skillId: info.skillId,
           skillName: skill?.name || info.skillId,
         };
       })
@@ -2317,12 +3061,12 @@ app.get('/api/progress', requireAuth, async (req: AuthRequest, res) => {
       profile?.utmeTarget || 300
     );
 
+    const questionById = new Map(published.map((q) => [q.id, q]));
+    const questionConflictById = new Map(published.map((q) => [q.id, q.conflictStatus]));
+
     // WASSCE subject & marking criterion progress
     const wassceBySubject = (profile?.subjects || []).map((subject) => {
-      const subjAttempts = allAttempts.filter((a) => {
-        const q = published.find((item) => item.id === a.questionId);
-        return q?.subject === subject;
-      });
+      const subjAttempts = allAttempts.filter((a) => questionById.get(a.questionId)?.subject === subject);
       const correct = subjAttempts.filter((a) => a.outcome === 'correct').length;
       const theoryAttempts = subjAttempts.filter((a) => a.marksTotal !== null);
       const theoryMarksEarned = theoryAttempts.reduce((acc, a) => acc + (a.marksEarned || 0), 0);
@@ -2375,47 +3119,207 @@ app.get('/api/progress', requireAuth, async (req: AuthRequest, res) => {
       });
     }
 
-    // Per-subject mastery distribution across syllabus skills
+    // Per-subject mastery distribution and syllabus objective coverage across enrolled subjects
     const stateBySkillId = new Map(userSkillStates.map((s) => [s.skillId, s.status]));
     const studentSubjectsList =
       Array.isArray(profile?.subjects) && profile.subjects.length > 0
         ? profile.subjects
         : Array.from(new Set(allSkills.map((s) => s.subject))).slice(0, 4);
 
-    const subjectMasteryBars = studentSubjectsList.map((subject) => {
-      const subjSkills = allSkills.filter((sk) => sk.subject === subject);
-      let mastered = 0;
-      let strong = 0;
-      let developing = 0;
-      let priority = 0;
-      let stillToCheck = 0;
-      for (const sk of subjSkills) {
-        const st = stateBySkillId.get(sk.id) || 'still_to_check';
-        if (st === 'mastered') mastered += 1;
-        else if (st === 'strong') strong += 1;
-        else if (st === 'developing') developing += 1;
-        else if (st === 'priority') priority += 1;
-        else stillToCheck += 1;
+    const typedSkillStates = userSkillStates.map((s) => ({
+      skillId: s.skillId,
+      status: s.status as SkillStateRecord['status'],
+    }));
+    const subjectMasteryBars = computeSubjectMasteryBars(
+      studentSubjectsList,
+      allSkills,
+      typedSkillStates
+    );
+    const syllabusObjectiveCoverage = computeSyllabusObjectiveCoverage(
+      studentSubjectsList,
+      allSkills,
+      allAttempts,
+      typedSkillStates
+    );
+
+    // Saved questions for this student
+    const savedRows = await db
+      .select()
+      .from(savedQuestions)
+      .where(eq(savedQuestions.userId, userId))
+      .orderBy(desc(savedQuestions.createdAt));
+
+    const savedQuestionsList = savedRows
+      .map((row) => {
+        const q = questionById.get(row.questionId);
+        if (!q) return null;
+        return {
+          id: row.id,
+          questionId: row.questionId,
+          note: row.note,
+          createdAt: row.createdAt,
+          subject: q.subject,
+          topic: q.topic,
+          exam: q.exam,
+          skillId: q.skillId,
+          stem: q.stem,
+          completenessStatus: q.completenessStatus || 'original_practice',
+        };
+      })
+      .filter(Boolean);
+
+    // Student-reported issues & any unresolved/disputed questions attempted
+    const userReports = await db
+      .select()
+      .from(questionReports)
+      .where(eq(questionReports.reportedByUserId, userId))
+      .orderBy(desc(questionReports.createdAt));
+
+    // Strictly separate first-attempt accuracy from retries and exclude unresolved items from denominator
+    const firstAttemptMetrics = computeFirstAttemptAccuracy(allAttempts, questionConflictById);
+    const unresolvedFirstAttempts = allAttempts.filter(
+      (a) =>
+        Boolean(a.isNewQuestion) &&
+        !Boolean(a.isRetry) &&
+        questionConflictById.get(a.questionId) === 'unresolved'
+    );
+
+    // Separate Retry History (never alters original first-attempt score)
+    const retryRows = allAttempts.filter((a) => a.isRetry || !a.isNewQuestion);
+    const firstByQuestion = new Map<string, (typeof allAttempts)[number]>();
+    for (let i = allAttempts.length - 1; i >= 0; i -= 1) {
+      const a = allAttempts[i];
+      if (!firstByQuestion.has(a.questionId)) {
+        firstByQuestion.set(a.questionId, a);
       }
+    }
+    const retryHistory = retryRows.slice(0, 20).map((r) => {
+      const q = questionById.get(r.questionId);
+      const orig = firstByQuestion.get(r.questionId);
       return {
-        subject,
-        totalSkills: subjSkills.length,
-        mastered,
-        strong,
-        developing,
-        priority,
-        stillToCheck,
+        id: r.id,
+        questionId: r.questionId,
+        subject: q?.subject || '',
+        topic: q?.topic || '',
+        stemPreview: q?.stem ? q.stem.slice(0, 110) : r.questionId,
+        originalOutcome: orig?.outcome || 'incorrect',
+        retryOutcome: r.outcome,
+        attemptedAt: r.attemptedAt,
       };
     });
 
+    // Disputed / Unresolved items list
+    const disputedIds = new Set<string>([
+      ...unresolvedFirstAttempts.map((a) => a.questionId),
+      ...userReports.map((r) => r.questionId),
+    ]);
+    const disputedAndUnresolved = Array.from(disputedIds).map((qId) => {
+      const q = questionById.get(qId);
+      const rep = userReports.find((r) => r.questionId === qId);
+      return {
+        questionId: qId,
+        subject: q?.subject || '',
+        topic: q?.topic || '',
+        stemPreview: q?.stem ? q.stem.slice(0, 120) : qId,
+        conflictStatus: q?.conflictStatus || 'disputed',
+        conflictNote: q?.conflictNote || rep?.details || 'Flagged for content review',
+        reportStatus: rep?.status || null,
+      };
+    });
+
+    // Practice estimate (explicitly separated from official timed 4-subject UTME mock range)
+    const practiceAccuracyPct = firstAttemptMetrics.pct;
+
+    // Chronological Mock Score Trajectory (submitted timed mocks)
+    const submittedMocks = userMocks
+      .filter((m) => m.submittedAt !== null && m.scoreBreakdown)
+      .slice()
+      .sort(
+        (a, b) =>
+          new Date(a.submittedAt || 0).getTime() - new Date(b.submittedAt || 0).getTime()
+      )
+      .slice(-10);
+
+    const mockTrend = submittedMocks.map((m) => {
+      const breakdown = m.scoreBreakdown || {};
+      let correct = 0;
+      let total = 0;
+      for (const entry of Object.values(breakdown)) {
+        correct += Number(entry?.correct || 0);
+        total += Number(entry?.total || 0);
+      }
+      const accuracyPct = total > 0 ? Math.round((correct / total) * 100) : 0;
+      const estimatedUtme = Math.round((accuracyPct / 100) * 400);
+      const dateShort = m.submittedAt
+        ? new Intl.DateTimeFormat('en-NG', {
+            day: 'numeric',
+            month: 'short',
+            timeZone: tz,
+          }).format(new Date(m.submittedAt))
+        : 'Mock';
+      return {
+        id: m.id,
+        exam: m.exam,
+        dateShort,
+        correct,
+        total,
+        accuracyPct,
+        estimatedUtme,
+      };
+    });
+
+    // Per-Subject Exam-Hall Pacing Audit (benchmarked against JAMB's 40s/question pace)
+    const pacingBuckets = new Map<string, { totalMs: number; count: number }>();
+    for (const a of allAttempts) {
+      if (typeof a.timeSpentMs !== 'number' || a.timeSpentMs < 1000 || a.timeSpentMs > 300_000) {
+        continue;
+      }
+      const q = questionById.get(a.questionId);
+      if (!q?.subject) continue;
+      const cur = pacingBuckets.get(q.subject) || { totalMs: 0, count: 0 };
+      cur.totalMs += a.timeSpentMs;
+      cur.count += 1;
+      pacingBuckets.set(q.subject, cur);
+    }
+
+    const subjectPacing = Array.from(pacingBuckets.entries())
+      .map(([subject, stats]) => {
+        const avgSeconds = Math.round(stats.totalMs / stats.count / 1000);
+        const paceStatus: 'fast' | 'on_pace' | 'slow' =
+          avgSeconds <= 32 ? 'fast' : avgSeconds <= 45 ? 'on_pace' : 'slow';
+        const subjSkills = allSkills.filter((sk) => sk.subject === subject);
+        const weakestSkill =
+          subjSkills.find((sk) => stateBySkillId.get(sk.id) === 'priority') ||
+          subjSkills.find((sk) => stateBySkillId.get(sk.id) === 'developing') ||
+          subjSkills[0] ||
+          null;
+        return {
+          subject,
+          attemptsCount: stats.count,
+          avgSeconds,
+          paceStatus,
+          recommendedSkillId: weakestSkill?.id || null,
+        };
+      })
+      .sort((a, b) => b.avgSeconds - a.avgSeconds);
+
     res.json({
       firstAttemptAccuracy: {
-        correct: firstCorrect,
-        total: firstAttempts.length,
-        label:
-          firstAttempts.length > 0
-            ? `${firstCorrect} of ${firstAttempts.length} correct (${Math.round((firstCorrect / firstAttempts.length) * 100)}%)`
-            : 'No independent attempts recorded yet',
+        correct: firstAttemptMetrics.correct,
+        total: firstAttemptMetrics.total,
+        skippedCount: firstAttemptMetrics.skippedCount,
+        unresolvedExcluded: firstAttemptMetrics.unresolvedExcluded,
+        retriesTrackedSeparately: firstAttemptMetrics.retriesTrackedSeparately,
+        label: firstAttemptMetrics.label,
+      },
+      retryHistory,
+      savedQuestions: savedQuestionsList,
+      disputedAndUnresolved,
+      practiceEstimateVsOfficial: {
+        practiceAccuracyPercent: practiceAccuracyPct,
+        practiceNote:
+          'Untimed practice accuracy reflects first-attempt learning progress only and is kept strictly separate from timed mock exam score ranges.',
+        officialMockEstimate: utmeEstimate,
       },
       recurringMistakes,
       recalledLater,
@@ -2428,11 +3332,258 @@ app.get('/api/progress', requireAuth, async (req: AuthRequest, res) => {
       wassceBySubject,
       last14DaysActivity,
       subjectMasteryBars,
+      syllabusObjectiveCoverage,
+      mockTrend,
+      subjectPacing,
       completedMocksCount: userMocks.filter((m) => m.submittedAt !== null).length,
     });
   } catch (error) {
     console.error('Progress error:', error);
     res.status(500).json({ error: 'Could not compute progress report.' });
+  }
+});
+
+// ==================== SAVED QUESTIONS (BOOKMARKS) & ERROR REPORTING ====================
+
+app.get('/api/saved-questions', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    await ensureSeeded();
+    const userId = req.authUser!.id;
+    const rows = await db
+      .select()
+      .from(savedQuestions)
+      .where(eq(savedQuestions.userId, userId))
+      .orderBy(desc(savedQuestions.createdAt));
+    const published = await listPublishedQuestions();
+    const qMap = new Map(published.map((q) => [q.id, q]));
+    res.json({
+      saved: rows
+        .map((r) => ({
+          id: r.id,
+          questionId: r.questionId,
+          note: r.note,
+          createdAt: r.createdAt,
+          question: qMap.get(r.questionId) || null,
+        }))
+        .filter((item) => item.question !== null),
+    });
+  } catch (error) {
+    console.error('List saved questions error:', error);
+    res.status(500).json({ error: 'Could not load saved questions.' });
+  }
+});
+
+app.post('/api/saved-questions', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    await ensureSeeded();
+    const userId = req.authUser!.id;
+    const questionId = typeof req.body?.questionId === 'string' ? req.body.questionId.trim() : '';
+    const note = typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 300) : '';
+    if (!questionId) {
+      return res.status(400).json({ error: 'questionId is required.' });
+    }
+    const [qRow] = await db.select().from(questions).where(eq(questions.id, questionId)).limit(1);
+    if (!qRow) {
+      return res.status(404).json({ error: 'Question not found.' });
+    }
+    const [saved] = await db
+      .insert(savedQuestions)
+      .values({ userId, questionId, note })
+      .onConflictDoUpdate({
+        target: [savedQuestions.userId, savedQuestions.questionId],
+        set: { note },
+      })
+      .returning();
+    res.status(201).json({ saved });
+  } catch (error) {
+    console.error('Save question error:', error);
+    res.status(500).json({ error: 'Could not save question.' });
+  }
+});
+
+app.delete('/api/saved-questions/:questionId', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const userId = req.authUser!.id;
+    const questionId = String(req.params.questionId || '').trim();
+    await db
+      .delete(savedQuestions)
+      .where(and(eq(savedQuestions.userId, userId), eq(savedQuestions.questionId, questionId)));
+    res.json({ ok: true });
+  } catch (error) {
+    console.error('Remove saved question error:', error);
+    res.status(500).json({ error: 'Could not remove saved question.' });
+  }
+});
+
+const ALLOWED_REPORT_ISSUES = new Set([
+  'conflicting_key',
+  'ambiguous_wording',
+  'missing_diagram',
+  'obsolete_convention',
+  'other',
+]);
+
+app.post('/api/questions/:id/report', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    await ensureSeeded();
+    const questionId = String(req.params.id || '').trim();
+    const issueType = String(req.body?.issueType || 'other').trim();
+    const details = typeof req.body?.details === 'string' ? req.body.details.trim() : '';
+
+    if (!ALLOWED_REPORT_ISSUES.has(issueType)) {
+      return res.status(400).json({ error: 'Invalid issueType.' });
+    }
+    if (details.length < 6 || details.length > 800) {
+      return res.status(400).json({ error: 'Please describe the issue in 6–800 characters.' });
+    }
+
+    const [qRow] = await db.select().from(questions).where(eq(questions.id, questionId)).limit(1);
+    if (!qRow) {
+      return res.status(404).json({ error: 'Question not found.' });
+    }
+
+    const [report] = await db
+      .insert(questionReports)
+      .values({
+        questionId,
+        reportedByUserId: req.authUser!.id,
+        reporterName: req.authUser!.firstName,
+        issueType,
+        details,
+        status: 'open',
+      })
+      .returning();
+
+    // Mark question as disputed if it was previously verified and a conflicting key / missing diagram is reported
+    if (
+      (issueType === 'conflicting_key' || issueType === 'missing_diagram') &&
+      qRow.conflictStatus === 'verified'
+    ) {
+      await db
+        .update(questions)
+        .set({
+          conflictStatus: 'disputed',
+          conflictNote: `Reported (${issueType.replace(/_/g, ' ')}): ${details.slice(0, 200)}`,
+        })
+        .where(eq(questions.id, questionId));
+      invalidateQuestionsCache();
+    }
+
+    res.status(201).json({ report });
+  } catch (error) {
+    console.error('Report question error:', error);
+    res.status(500).json({ error: 'Could not submit issue report.' });
+  }
+});
+
+app.get('/api/governance/ai-health', requireAuth, requireTeacherOrAdmin, async (_req: AuthRequest, res) => {
+  try {
+    res.json({
+      release: APP_RELEASE,
+      aiTutor: getAiHealthMetrics(),
+      checkedAt: new Date().toISOString(),
+    });
+  } catch (error) {
+    console.error('Governance AI health error:', error);
+    res.status(500).json({ error: 'Could not load AI reliability metrics.' });
+  }
+});
+
+app.get('/api/governance/reports', requireAuth, requireTeacherOrAdmin, async (_req: AuthRequest, res) => {
+  try {
+    await ensureSeeded();
+    const rows = await db
+      .select()
+      .from(questionReports)
+      .orderBy(desc(questionReports.createdAt))
+      .limit(100);
+    const allAdmin = await listAllQuestionsAdmin();
+    const qMap = new Map(allAdmin.map((q) => [q.id, q]));
+    res.json({
+      reports: rows.map((r) => {
+        const q = qMap.get(r.questionId);
+        return {
+          ...r,
+          questionSummary: q
+            ? {
+                id: q.id,
+                subject: q.subject,
+                topic: q.topic,
+                exam: q.exam,
+                stem: q.stem,
+                correctOption: q.correctOption,
+                conflictStatus: q.conflictStatus || 'verified',
+                conflictNote: q.conflictNote || null,
+                completenessStatus: q.completenessStatus || 'original_practice',
+              }
+            : null,
+        };
+      }),
+    });
+  } catch (error) {
+    console.error('Governance reports list error:', error);
+    res.status(500).json({ error: 'Could not load reported issues.' });
+  }
+});
+
+app.patch('/api/governance/reports/:id', requireAuth, requireTeacherOrAdmin, async (req: AuthRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'Invalid report id.' });
+    }
+    const status = String(req.body?.status || 'resolved');
+    const resolutionNote =
+      typeof req.body?.resolutionNote === 'string' ? req.body.resolutionNote.trim().slice(0, 500) : '';
+    const conflictStatus = req.body?.conflictStatus
+      ? String(req.body.conflictStatus)
+      : undefined;
+
+    if (!['open', 'resolved', 'dismissed'].includes(status)) {
+      return res.status(400).json({ error: 'Invalid report status.' });
+    }
+    if (conflictStatus && !['verified', 'disputed', 'unresolved'].includes(conflictStatus)) {
+      return res.status(400).json({ error: 'Invalid question conflictStatus.' });
+    }
+
+    const [existing] = await db
+      .select()
+      .from(questionReports)
+      .where(eq(questionReports.id, id))
+      .limit(1);
+    if (!existing) {
+      return res.status(404).json({ error: 'Report not found.' });
+    }
+
+    const [updated] = await db
+      .update(questionReports)
+      .set({
+        status,
+        resolutionNote: resolutionNote || null,
+        resolvedBy: req.authUser!.email,
+        resolvedAt: status === 'open' ? null : new Date(),
+      })
+      .where(eq(questionReports.id, id))
+      .returning();
+
+    if (conflictStatus) {
+      await db
+        .update(questions)
+        .set({
+          conflictStatus,
+          conflictNote:
+            conflictStatus === 'verified'
+              ? null
+              : resolutionNote || existing.details.slice(0, 240),
+        })
+        .where(eq(questions.id, existing.questionId));
+      invalidateQuestionsCache();
+    }
+
+    res.json({ report: updated });
+  } catch (error) {
+    console.error('Resolve governance report error:', error);
+    res.status(500).json({ error: 'Could not update report.' });
   }
 });
 
@@ -2630,9 +3781,8 @@ app.get('/api/public/parent-report/:token', async (req, res) => {
     const userMocks = await getUserMocks(student.id);
     const allSkills = await db.select().from(skills);
     const published = await listPublishedQuestions();
-
-    const firstAttempts = allAttempts.filter((a) => a.isNewQuestion && a.outcome !== 'skipped');
-    const firstCorrect = firstAttempts.filter((a) => a.outcome === 'correct').length;
+    const questionConflictById = new Map(published.map((q) => [q.id, q.conflictStatus]));
+    const firstAttemptMetrics = computeFirstAttemptAccuracy(allAttempts, questionConflictById);
 
     const misconceptionCounts: Record<string, { count: number; skillId: string; questionId: string }> = {};
     for (const a of allAttempts) {
@@ -2708,37 +3858,26 @@ app.get('/api/public/parent-report/:token', async (req, res) => {
       });
     }
 
-    const stateBySkillId = new Map(userSkillStates.map((s) => [s.skillId, s.status]));
     const studentSubjectsList =
       Array.isArray(profile?.subjects) && profile.subjects.length > 0
         ? profile.subjects
         : Array.from(new Set(allSkills.map((s) => s.subject))).slice(0, 4);
 
-    const subjectMasteryBars = studentSubjectsList.map((subject) => {
-      const subjSkills = allSkills.filter((sk) => sk.subject === subject);
-      let mastered = 0;
-      let strong = 0;
-      let developing = 0;
-      let priority = 0;
-      let stillToCheck = 0;
-      for (const sk of subjSkills) {
-        const st = stateBySkillId.get(sk.id) || 'still_to_check';
-        if (st === 'mastered') mastered += 1;
-        else if (st === 'strong') strong += 1;
-        else if (st === 'developing') developing += 1;
-        else if (st === 'priority') priority += 1;
-        else stillToCheck += 1;
-      }
-      return {
-        subject,
-        totalSkills: subjSkills.length,
-        mastered,
-        strong,
-        developing,
-        priority,
-        stillToCheck,
-      };
-    });
+    const typedSkillStates = userSkillStates.map((s) => ({
+      skillId: s.skillId,
+      status: s.status as SkillStateRecord['status'],
+    }));
+    const subjectMasteryBars = computeSubjectMasteryBars(
+      studentSubjectsList,
+      allSkills,
+      typedSkillStates
+    );
+    const syllabusObjectiveCoverage = computeSyllabusObjectiveCoverage(
+      studentSubjectsList,
+      allSkills,
+      allAttempts,
+      typedSkillStates
+    );
 
     const activeDays14d = last14DaysActivity.filter((d) => d.attempts > 0).length;
     const questionsLast7d = last14DaysActivity
@@ -2759,11 +3898,10 @@ app.get('/api/public/parent-report/:token', async (req, res) => {
       },
       summary: {
         firstAttemptAccuracyLabel:
-          firstAttempts.length > 0
-            ? `${firstCorrect} of ${firstAttempts.length} correct (${Math.round((firstCorrect / firstAttempts.length) * 100)}%)`
+          firstAttemptMetrics.total > 0
+            ? firstAttemptMetrics.label
             : 'Just getting started',
-        firstAttemptPct:
-          firstAttempts.length > 0 ? Math.round((firstCorrect / firstAttempts.length) * 100) : null,
+        firstAttemptPct: firstAttemptMetrics.pct,
         activeDays14d,
         questionsLast7d,
         recalledLaterCount,
@@ -2772,6 +3910,7 @@ app.get('/api/public/parent-report/:token', async (req, res) => {
       utmeEstimate,
       last14DaysActivity,
       subjectMasteryBars,
+      syllabusObjectiveCoverage,
       topFocusAreas,
     });
   } catch (error) {
@@ -3671,9 +4810,14 @@ app.get('/api/proof/amina-vs-chidi', async (_req, res) => {
 
 // ==================== OPTIONAL SERVER-SIDE GEMINI REPHRASER ====================
 
-app.post('/api/ai/rephrase', requireAuth, async (req: AuthRequest, res) => {
+app.post('/api/ai/rephrase', requireAuth, aiRateLimiter, async (req: AuthRequest, res) => {
+  let verifiedRow: typeof questions.$inferSelect | null = null;
+  const style: 'simpler_steps' | 'fresh_nigerian_analogy' | 'visual_mental_model' =
+    req.body?.style === 'fresh_nigerian_analogy' || req.body?.style === 'visual_mental_model'
+      ? req.body.style
+      : 'simpler_steps';
   try {
-    const { questionId, style = 'simpler_steps' } = req.body || {};
+    const { questionId } = req.body || {};
     const [row] = await db
       .select()
       .from(questions)
@@ -3683,6 +4827,7 @@ app.post('/api/ai/rephrase', requireAuth, async (req: AuthRequest, res) => {
     if (!row || row.status !== 'published') {
       return res.status(404).json({ error: 'Only verified published questions can be rephrased.' });
     }
+    verifiedRow = row;
 
     const rephrased = await rephraseVerifiedExplanation({
       stem: row.stem,
@@ -3693,22 +4838,47 @@ app.post('/api/ai/rephrase', requireAuth, async (req: AuthRequest, res) => {
 
     res.json({
       rephrased,
+      usedFallback: false,
       verifiedCorrectOption: row.correctOption,
       notice: 'Explanation rephrased by AI; answer key remains locked to human-verified record.',
     });
   } catch (error: any) {
-    console.error('AI rephrase error:', error);
-    res.status(503).json({
-      error: error.message || 'Explanation rephraser is temporarily unavailable.',
-    });
+    console.error('AI rephrase error (serving pre-verified fallback):', error?.message || error);
+    if (verifiedRow) {
+      recordPreVerifiedFallback(`rephrase: ${error?.message || 'busy'}`);
+      const fallbackText = buildPreVerifiedRephrase({
+        verifiedCorrectOption: verifiedRow.correctOption,
+        verifiedWorkedSolution: verifiedRow.workedSolution,
+        plainEnglish: verifiedRow.plainEnglish,
+        analogy: verifiedRow.analogy,
+        cue: verifiedRow.cue,
+        style,
+      });
+      return res.json({
+        rephrased: fallbackText,
+        usedFallback: true,
+        verifiedCorrectOption: verifiedRow.correctOption,
+        fallbackNotice:
+          'Live AI tutor is experiencing high demand right now — showing SmartYou’s pre-verified explanation so you can keep learning. Tap Retry live AI anytime.',
+      });
+    }
+    const friendly = formatFriendlyGeminiError(
+      error,
+      'Explanation rephraser is briefly busy. Please tap Retry.'
+    );
+    res.status(friendly.status).json({ error: friendly.message });
   }
 });
 
-app.post('/api/ai/ask', requireAuth, async (req: AuthRequest, res) => {
+app.post('/api/ai/ask', requireAuth, aiRateLimiter, async (req: AuthRequest, res) => {
   try {
     const subject = String(req.body?.subject || 'General').trim().slice(0, 80);
     const exam = String(req.body?.exam || 'JAMB UTME / WASSCE').trim().slice(0, 40);
     const questionText = String(req.body?.questionText || '').trim();
+    const studentAttempt =
+      typeof req.body?.studentAttempt === 'string'
+        ? req.body.studentAttempt.trim().slice(0, 400)
+        : '';
     const rawImageBase64 = typeof req.body?.imageBase64 === 'string' ? req.body.imageBase64.trim() : '';
     const rawImageMime = typeof req.body?.imageMimeType === 'string' ? req.body.imageMimeType.trim().toLowerCase() : '';
 
@@ -3748,6 +4918,7 @@ app.post('/api/ai/ask', requireAuth, async (req: AuthRequest, res) => {
       subject,
       exam,
       questionText,
+      studentAttempt: studentAttempt || undefined,
       imageBase64: hasPhoto ? rawImageBase64 : undefined,
       imageMimeType: hasPhoto
         ? (rawImageMime as 'image/jpeg' | 'image/png' | 'image/webp')
@@ -3763,13 +4934,16 @@ app.post('/api/ai/ask', requireAuth, async (req: AuthRequest, res) => {
     });
   } catch (error: any) {
     console.error('AI guided solver error:', error);
-    res.status(503).json({
-      error: error.message || 'Guided question solver is temporarily unavailable.',
-    });
+    const friendly = formatFriendlyGeminiError(
+      error,
+      'Guided question solver is briefly busy. Please tap Retry.'
+    );
+    res.status(friendly.status).json({ error: friendly.message });
   }
 });
 
-app.post('/api/ai/hint', requireAuth, async (req: AuthRequest, res) => {
+app.post('/api/ai/hint', requireAuth, aiRateLimiter, async (req: AuthRequest, res) => {
+  let verifiedQ: QuestionRecord | null = null;
   try {
     await ensureSeeded();
     const questionId = typeof req.body?.questionId === 'string' ? req.body.questionId.trim() : '';
@@ -3784,31 +4958,47 @@ app.post('/api/ai/hint', requireAuth, async (req: AuthRequest, res) => {
     if (!row) {
       return res.status(404).json({ error: 'Question not found.' });
     }
-    const q = mapQuestionRow(row);
+    verifiedQ = mapQuestionRow(row);
     const hint = await generateQuestionHint({
-      exam: q.exam,
-      subject: q.subject,
-      topic: q.topic,
-      stem: q.stem,
-      cue: q.cue,
+      exam: verifiedQ.exam,
+      subject: verifiedQ.subject,
+      topic: verifiedQ.topic,
+      stem: verifiedQ.stem,
+      cue: verifiedQ.cue,
     });
-    res.json({ hint });
+    res.json({ hint, usedFallback: false });
   } catch (error: any) {
-    console.error('AI hint error:', error);
-    res.status(503).json({
-      error: error.message || 'Hint service is temporarily unavailable.',
-    });
+    console.error('AI hint error (serving pre-verified cue):', error?.message || error);
+    if (verifiedQ) {
+      recordPreVerifiedFallback(`hint: ${error?.message || 'busy'}`);
+      return res.json({
+        hint: buildPreVerifiedHint({
+          topic: verifiedQ.topic,
+          cue: verifiedQ.cue,
+          plainEnglish: verifiedQ.plainEnglish,
+        }),
+        usedFallback: true,
+        fallbackNotice:
+          'Live AI tutor is busy — showing SmartYou’s pre-verified exam-hall hint.',
+      });
+    }
+    const friendly = formatFriendlyGeminiError(
+      error,
+      'Hint service is briefly busy. Please try again in a few seconds.'
+    );
+    res.status(friendly.status).json({ error: friendly.message });
   }
 });
 
-app.post('/api/ai/followup', requireAuth, async (req: AuthRequest, res) => {
+app.post('/api/ai/followup', requireAuth, aiRateLimiter, async (req: AuthRequest, res) => {
+  let verifiedQ: QuestionRecord | null = null;
+  const studentQuestion =
+    typeof req.body?.studentQuestion === 'string' ? req.body.studentQuestion.trim() : '';
+  const selectedOption =
+    typeof req.body?.selectedOption === 'string' ? req.body.selectedOption.trim().slice(0, 4) : null;
   try {
     await ensureSeeded();
     const questionId = typeof req.body?.questionId === 'string' ? req.body.questionId.trim() : '';
-    const studentQuestion =
-      typeof req.body?.studentQuestion === 'string' ? req.body.studentQuestion.trim() : '';
-    const selectedOption =
-      typeof req.body?.selectedOption === 'string' ? req.body.selectedOption.trim().slice(0, 4) : null;
 
     if (!questionId) {
       return res.status(400).json({ error: 'questionId is required.' });
@@ -3825,25 +5015,51 @@ app.post('/api/ai/followup', requireAuth, async (req: AuthRequest, res) => {
     if (!row) {
       return res.status(404).json({ error: 'Question not found.' });
     }
-    const q = mapQuestionRow(row);
-    const verifiedCorrectText = q.options?.[q.correctOption] || '';
+    verifiedQ = mapQuestionRow(row);
+    const verifiedCorrectText = verifiedQ.options?.[verifiedQ.correctOption] || '';
     const reply = await answerExplanationFollowUp({
-      subject: q.subject,
-      topic: q.topic,
-      stem: q.stem,
-      verifiedCorrectOption: q.correctOption,
+      subject: verifiedQ.subject,
+      topic: verifiedQ.topic,
+      stem: verifiedQ.stem,
+      verifiedCorrectOption: verifiedQ.correctOption,
       verifiedCorrectText,
-      verifiedWorkedSolution: q.workedSolution,
-      verifiedPlainEnglish: q.plainEnglish,
+      verifiedWorkedSolution: verifiedQ.workedSolution,
+      verifiedPlainEnglish: verifiedQ.plainEnglish,
       selectedOption,
       studentQuestion,
     });
-    res.json({ reply });
+    res.json({ reply, usedFallback: false });
   } catch (error: any) {
-    console.error('AI follow-up error:', error);
-    res.status(503).json({
-      error: error.message || 'Tutor follow-up is temporarily unavailable.',
-    });
+    console.error('AI follow-up error (serving pre-verified fallback):', error?.message || error);
+    if (verifiedQ) {
+      recordPreVerifiedFallback(`followup: ${error?.message || 'busy'}`);
+      const verifiedCorrectText = verifiedQ.options?.[verifiedQ.correctOption] || '';
+      const selectedExp =
+        selectedOption && verifiedQ.optionExplanations
+          ? verifiedQ.optionExplanations[selectedOption]
+          : null;
+      return res.json({
+        reply: buildPreVerifiedFollowUp({
+          topic: verifiedQ.topic,
+          verifiedCorrectOption: verifiedQ.correctOption,
+          verifiedCorrectText,
+          verifiedWorkedSolution: verifiedQ.workedSolution,
+          verifiedPlainEnglish: verifiedQ.plainEnglish,
+          cue: verifiedQ.cue,
+          selectedOption,
+          selectedWhereBroke: selectedExp?.whereBroke || null,
+          studentQuestion,
+        }),
+        usedFallback: true,
+        fallbackNotice:
+          'Live AI tutor is experiencing high demand — showing SmartYou’s pre-verified grounded walkthrough while your question stays saved. Tap Retry live AI anytime.',
+      });
+    }
+    const friendly = formatFriendlyGeminiError(
+      error,
+      'Tutor follow-up is briefly busy. Please tap Retry.'
+    );
+    res.status(friendly.status).json({ error: friendly.message });
   }
 });
 
@@ -4800,15 +6016,42 @@ app.post('/api/duels/:id/submit', requireAuth, async (req: AuthRequest, res) => 
       return res.status(403).json({ error: 'Join this duel before submitting answers.' });
     }
 
-    const submittedAnswers: Record<string, string> =
-      req.body?.answers && typeof req.body.answers === 'object' ? req.body.answers : {};
-    const totalTimeMs = Math.max(1000, Math.min(3600000, Number(req.body?.totalTimeMs) || 60000));
-
     const published = await listPublishedQuestions();
     const qMap = new Map(published.map((q) => [q.id, q]));
     const orderedQs = current.questionIds
       .map((id) => qMap.get(id))
       .filter((q): q is QuestionRecord => Boolean(q));
+
+    // Immutable submission guard: once a participant submits their duel answers, never allow replay overwrites
+    const alreadySubmitted = isCreator
+      ? current.creatorScore !== null
+      : current.challengerScore !== null;
+    if (alreadySubmitted) {
+      const savedScore = (isCreator ? current.creatorScore : current.challengerScore) ?? 0;
+      const savedTimeMs = (isCreator ? current.creatorTimeMs : current.challengerTimeMs) ?? 0;
+      const savedAnswers = ((isCreator ? current.creatorAnswers : current.challengerAnswers) ||
+        {}) as Record<string, string>;
+      return res.json({
+        alreadySubmitted: true,
+        score: savedScore,
+        total: orderedQs.length,
+        totalTimeMs: savedTimeMs,
+        duel: describeDuelSummary(current),
+        liveState: buildLiveRoomSnapshot(current),
+        reviewItems: orderedQs.map((q) => ({
+          questionId: q.id,
+          stem: q.stem,
+          selectedOption: savedAnswers[q.id] || null,
+          correctOption: q.correctOption,
+          isCorrect: savedAnswers[q.id] === q.correctOption,
+          workedSolution: q.workedSolution,
+        })),
+      });
+    }
+
+    const submittedAnswers: Record<string, string> =
+      req.body?.answers && typeof req.body.answers === 'object' ? req.body.answers : {};
+    const totalTimeMs = Math.max(1000, Math.min(3600000, Number(req.body?.totalTimeMs) || 60000));
 
     let score = 0;
     const touchedSkills = new Set<string>();
@@ -4905,6 +6148,477 @@ app.post('/api/duels/:id/submit', requireAuth, async (req: AuthRequest, res) => 
   }
 });
 
+// ==================== WAEC ENGLISH ESSAY COEMA MARKING STUDIO ====================
+
+app.get('/api/essays', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    await ensureSeeded();
+    const userId = req.authUser!.id;
+    const rows = await db
+      .select()
+      .from(essaySubmissions)
+      .where(eq(essaySubmissions.userId, userId))
+      .orderBy(desc(essaySubmissions.createdAt))
+      .limit(20);
+    res.json({ submissions: rows });
+  } catch (error) {
+    console.error('List essays error:', error);
+    res.status(500).json({ error: 'Could not load your essay history.' });
+  }
+});
+
+app.post('/api/essays/grade', requireAuth, aiRateLimiter, async (req: AuthRequest, res) => {
+  try {
+    await ensureSeeded();
+    const userId = req.authUser!.id;
+    const promptId = typeof req.body?.promptId === 'string' ? req.body.promptId.trim().slice(0, 80) : 'custom';
+    const essayType = typeof req.body?.essayType === 'string' ? req.body.essayType.trim().slice(0, 60) : 'Essay';
+    const promptTitle = typeof req.body?.promptTitle === 'string' ? req.body.promptTitle.trim().slice(0, 200) : 'WAEC Paper 2 Composition';
+    const promptInstruction =
+      typeof req.body?.promptInstruction === 'string' ? req.body.promptInstruction.trim().slice(0, 1200) : promptTitle;
+    const essayText = typeof req.body?.essayText === 'string' ? req.body.essayText.trim() : '';
+
+    if (essayText.length < 40) {
+      return res.status(400).json({ error: 'Write at least a short opening paragraph (40+ characters) before submitting for COEMA marking.' });
+    }
+    if (essayText.length > 12000) {
+      return res.status(400).json({ error: 'Essay text is too long. Please keep it under 12,000 characters.' });
+    }
+
+    const wordCount = essayText.split(/\s+/).filter(Boolean).length;
+    const report = await gradeWaecEssayCoema({
+      essayType,
+      promptTitle,
+      promptInstruction,
+      essayText,
+      wordCount,
+    });
+
+    const [saved] = await db
+      .insert(essaySubmissions)
+      .values({
+        userId,
+        promptId,
+        essayType,
+        title: promptTitle,
+        content: essayText,
+        wordCount,
+        contentScore: report.contentScore,
+        organisationScore: report.organisationScore,
+        expressionScore: report.expressionScore,
+        mechanicalScore: report.mechanicalScore,
+        totalScore: report.totalScore,
+        feedbackJson: report,
+      })
+      .returning();
+
+    res.status(201).json({ submission: saved, report });
+  } catch (error: any) {
+    console.error('Grade WAEC essay error:', error);
+    const friendly = formatFriendlyGeminiError(
+      error,
+      'Could not grade your essay right now. Please try again shortly.'
+    );
+    res.status(friendly.status).json({ error: friendly.message });
+  }
+});
+
+// ==================== USER-UPLOADED PAST PAPER PARSER ====================
+
+const ALLOWED_UPLOAD_MIMES: AllowedQuestionImageMime[] = ['image/jpeg', 'image/png', 'image/webp'];
+
+app.post('/api/papers/parse-upload', requireAuth, aiRateLimiter, async (req: AuthRequest, res) => {
+  try {
+    await ensureSeeded();
+    const exam = req.body?.exam === 'WASSCE' ? 'WASSCE' : 'UTME';
+    const subject = typeof req.body?.subject === 'string' && req.body.subject.trim()
+      ? req.body.subject.trim().slice(0, 60)
+      : 'Mathematics';
+    const yearLabel = typeof req.body?.yearLabel === 'string' && req.body.yearLabel.trim()
+      ? req.body.yearLabel.trim().slice(0, 80)
+      : 'My Uploaded Paper';
+    const rawText = typeof req.body?.rawText === 'string' ? req.body.rawText.trim() : '';
+    const imageBase64 = typeof req.body?.imageBase64 === 'string' ? req.body.imageBase64.trim() : undefined;
+    const imageMimeType = typeof req.body?.imageMimeType === 'string' ? req.body.imageMimeType.trim() : undefined;
+
+    if (!rawText && !imageBase64) {
+      return res.status(400).json({ error: 'Paste past-paper questions or upload a clear photo of the page first.' });
+    }
+    if (rawText.length > 14000) {
+      return res.status(400).json({ error: 'Pasted text is too long. Please upload up to 8 questions per batch (under 14,000 characters).' });
+    }
+    let validatedMime: AllowedQuestionImageMime | undefined;
+    if (imageBase64) {
+      if (imageBase64.length > 5_600_000) {
+        return res.status(400).json({ error: 'Image is too large. Please upload a photo under 4 MB.' });
+      }
+      if (!imageMimeType || !ALLOWED_UPLOAD_MIMES.includes(imageMimeType as AllowedQuestionImageMime)) {
+        return res.status(400).json({ error: 'Unsupported image type. Use JPEG, PNG, or WebP.' });
+      }
+      validatedMime = imageMimeType as AllowedQuestionImageMime;
+    }
+
+    const parsed = await parseUploadedPaperToQuestions({
+      exam,
+      subject,
+      yearLabel,
+      rawText,
+      imageBase64,
+      imageMimeType: validatedMime,
+    });
+
+    const uploadBatchId = `upload_${Date.now().toString(36)}`;
+    const questionRecords: QuestionRecord[] = parsed.questions.map((item, idx) => {
+      const optKeys: Array<'A' | 'B' | 'C' | 'D'> = ['A', 'B', 'C', 'D'];
+      const optionExplanations: QuestionRecord['optionExplanations'] = {};
+      for (const letter of optKeys) {
+        const isRight = letter === item.correctOption;
+        optionExplanations[letter] = {
+          option: letter,
+          label: isRight ? 'Verified solution' : 'Distractor',
+          represents: item.options[letter],
+          whatRight: isRight ? item.optionReasons[letter] || item.plainEnglish : 'May look close at first glance.',
+          whereBroke: isRight ? '' : item.optionReasons[letter] || item.commonTrap,
+          misconceptionId: isRight ? null : `upload_${uploadBatchId}_${idx}_${letter}`,
+          misconceptionLabel: isRight ? null : item.commonTrap.slice(0, 90),
+        };
+      }
+
+      return {
+        id: `${uploadBatchId}_q${idx + 1}`,
+        subject,
+        topic: yearLabel,
+        skillId: `upload_${subject.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`,
+        exam,
+        format: exam === 'UTME' ? 'utme_objective' : 'wassce_objective',
+        difficulty: 2,
+        stem: item.stem,
+        options: item.options,
+        correctOption: item.correctOption,
+        optionExplanations,
+        workedSolution: item.workedSolution,
+        plainEnglish: item.plainEnglish,
+        cue: item.cue,
+        analogy: item.analogy,
+        diagramNote: '',
+        markingScheme: null,
+        twinQuestionId: null,
+        sourceType: 'teacher_authored',
+        completenessStatus: 'partial_paper',
+        keyAuthority: 'smartyou_verified_solution',
+        sourceReference: `User-uploaded private session · ${yearLabel}`,
+        candidateType: 'all',
+        examSession: 'User Upload',
+        conflictStatus: 'verified',
+        conflictNote: null,
+        memoryTrick: item.cue,
+        keyTakeaway: item.plainEnglish,
+        watchOutAction: item.commonTrap,
+        year: null,
+        paper: `${exam} User-Uploaded Paper`,
+        questionNo: item.questionNo,
+        rightsStatus: 'user_uploaded_private',
+        verifiedBy: 'SmartYou Independent Solution',
+        secondReviewer: null,
+        verifiedAt: new Date().toISOString(),
+        syllabusRef: `${exam} ${subject}`,
+        status: 'published',
+      };
+    });
+
+    res.json({
+      passageTitle: parsed.passageTitle,
+      passageText: parsed.passageText,
+      questions: questionRecords,
+      provenanceNotice:
+        'User-uploaded session · Answers were solved independently by SmartYou. Always cross-check against the official WAEC/JAMB marking scheme when available.',
+    });
+  } catch (error: any) {
+    console.error('Parse uploaded paper error:', error);
+    const friendly = formatFriendlyGeminiError(
+      error,
+      'Could not parse questions from your upload right now. Please try again.'
+    );
+    res.status(friendly.status).json({ error: friendly.message });
+  }
+});
+
+// ==================== WEEKLY NATIONAL MOCK CHALLENGE ====================
+
+function getCurrentIsoWeekKey(): { weekKey: string; weekLabel: string } {
+  const now = new Date();
+  const utc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const dayNum = utc.getUTCDay() || 7;
+  utc.setUTCDate(utc.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(utc.getUTCFullYear(), 0, 1));
+  const weekNo = Math.ceil((((utc.getTime() - yearStart.getTime()) / 86400000) + 1) / 7);
+  const weekKey = `${utc.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
+  const weekLabel = `Week ${weekNo}, ${utc.getUTCFullYear()}`;
+  return { weekKey, weekLabel };
+}
+
+function selectWeeklyChallengeQuestions(allPublished: QuestionRecord[], weekKey: string): QuestionRecord[] {
+  const objective = allPublished.filter(
+    (q) =>
+      (q.format === 'utme_objective' || q.format === 'wassce_objective') &&
+      q.options &&
+      Object.keys(q.options).length >= 4 &&
+      q.conflictStatus !== 'unresolved'
+  );
+  const hashStr = (s: string) => {
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+  };
+  const prioritizedSubjects = [
+    'Use of English',
+    'Mathematics',
+    'Physics',
+    'Chemistry',
+    'Biology',
+    'Economics',
+    'Government',
+  ];
+  const picked: QuestionRecord[] = [];
+  const usedIds = new Set<string>();
+
+  for (const subj of prioritizedSubjects) {
+    const pool = objective
+      .filter((q) => q.subject === subj && !usedIds.has(q.id))
+      .sort((a, b) => hashStr(`${weekKey}:${a.id}`) - hashStr(`${weekKey}:${b.id}`));
+    const takeCount = subj === 'Use of English' || subj === 'Mathematics' ? 3 : 2;
+    for (const q of pool.slice(0, takeCount)) {
+      if (picked.length < 12) {
+        picked.push(q);
+        usedIds.add(q.id);
+      }
+    }
+  }
+  if (picked.length < 12) {
+    const rest = objective
+      .filter((q) => !usedIds.has(q.id))
+      .sort((a, b) => hashStr(`${weekKey}:${a.id}`) - hashStr(`${weekKey}:${b.id}`));
+    for (const q of rest) {
+      if (picked.length >= 12) break;
+      picked.push(q);
+    }
+  }
+  return picked.slice(0, 12);
+}
+
+async function buildWeeklyChallengeStandings(weekKey: string, currentUserId: number) {
+  const entries = await db
+    .select({
+      id: weeklyChallengeEntries.id,
+      userId: weeklyChallengeEntries.userId,
+      firstName: weeklyChallengeEntries.firstName,
+      exam: weeklyChallengeEntries.exam,
+      score: weeklyChallengeEntries.score,
+      totalQuestions: weeklyChallengeEntries.totalQuestions,
+      accuracyPct: weeklyChallengeEntries.accuracyPct,
+      durationSec: weeklyChallengeEntries.durationSec,
+      submittedAt: weeklyChallengeEntries.submittedAt,
+      leaderboardOptIn: studentProfiles.leaderboardOptIn,
+    })
+    .from(weeklyChallengeEntries)
+    .leftJoin(studentProfiles, eq(weeklyChallengeEntries.userId, studentProfiles.userId))
+    .where(eq(weeklyChallengeEntries.weekKey, weekKey));
+
+  const ranked = [...entries].sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    if (a.durationSec !== b.durationSec) return a.durationSec - b.durationSec;
+    return new Date(a.submittedAt).getTime() - new Date(b.submittedAt).getTime();
+  });
+
+  const totalParticipants = ranked.length;
+  const myIndex = ranked.findIndex((r) => r.userId === currentUserId);
+  const myEntry = myIndex >= 0 ? ranked[myIndex] : null;
+  const myRank = myIndex >= 0 ? myIndex + 1 : null;
+  const myPercentile =
+    myRank !== null && totalParticipants > 0
+      ? Math.max(1, Math.round(((totalParticipants - myRank + 1) / totalParticipants) * 100))
+      : null;
+
+  const leaderboard = ranked
+    .filter((r) => r.leaderboardOptIn !== false)
+    .slice(0, 15)
+    .map((r, idx) => ({
+      rank: idx + 1,
+      firstName: r.firstName,
+      score: r.score,
+      totalQuestions: r.totalQuestions,
+      accuracyPct: r.accuracyPct,
+      durationSec: r.durationSec,
+      isCurrentUser: r.userId === currentUserId,
+    }));
+
+  return { totalParticipants, myEntry, myRank, myPercentile, leaderboard };
+}
+
+app.get('/api/challenges/weekly', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    await ensureSeeded();
+    const userId = req.authUser!.id;
+    const { weekKey, weekLabel } = getCurrentIsoWeekKey();
+    const published = await listPublishedQuestions();
+    const weeklyQuestions = selectWeeklyChallengeQuestions(published, weekKey);
+    const standings = await buildWeeklyChallengeStandings(weekKey, userId);
+
+    res.json({
+      weekKey,
+      weekLabel,
+      questionCount: weeklyQuestions.length,
+      durationMinutes: 10,
+      subjectsCovered: Array.from(new Set(weeklyQuestions.map((q) => q.subject))),
+      questions: sanitizeMockQuestionsForClient(weeklyQuestions, false),
+      reviewQuestions: standings.myEntry ? weeklyQuestions : null,
+      ...standings,
+    });
+  } catch (error) {
+    console.error('Get weekly challenge error:', error);
+    res.status(500).json({ error: 'Could not load this week’s national mock challenge.' });
+  }
+});
+
+app.post('/api/challenges/weekly/submit', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    await ensureSeeded();
+    const userId = req.authUser!.id;
+    const { weekKey, weekLabel } = getCurrentIsoWeekKey();
+    const published = await listPublishedQuestions();
+    const weeklyQuestions = selectWeeklyChallengeQuestions(published, weekKey);
+
+    const answersRaw = req.body?.answers && typeof req.body.answers === 'object' ? req.body.answers : {};
+    const durationSec = Math.max(5, Math.min(3600, Math.round(Number(req.body?.durationSec) || 0)));
+
+    let score = 0;
+    const gradedBreakdown = weeklyQuestions.map((q) => {
+      const selected = typeof answersRaw[q.id] === 'string' ? String(answersRaw[q.id]).toUpperCase() : null;
+      const isCorrect = selected !== null && selected === q.correctOption;
+      if (isCorrect) score += 1;
+      return {
+        questionId: q.id,
+        selectedOption: selected,
+        correctOption: q.correctOption,
+        isCorrect,
+      };
+    });
+
+    const totalQuestions = weeklyQuestions.length || 12;
+    const accuracyPct = Math.round((score / totalQuestions) * 100);
+
+    const [existing] = await db
+      .select()
+      .from(weeklyChallengeEntries)
+      .where(
+        and(eq(weeklyChallengeEntries.weekKey, weekKey), eq(weeklyChallengeEntries.userId, userId))
+      )
+      .limit(1);
+
+    let savedEntry = existing;
+    let alreadySubmitted = false;
+
+    if (!existing) {
+      const [inserted] = await db
+        .insert(weeklyChallengeEntries)
+        .values({
+          weekKey,
+          userId,
+          firstName: req.authUser!.firstName || 'Student',
+          exam: 'UTME',
+          score,
+          totalQuestions,
+          accuracyPct,
+          durationSec,
+        })
+        .returning();
+      savedEntry = inserted;
+    } else {
+      alreadySubmitted = true;
+    }
+
+    const standings = await buildWeeklyChallengeStandings(weekKey, userId);
+
+    res.json({
+      weekKey,
+      weekLabel,
+      alreadySubmitted,
+      attemptScore: score,
+      attemptAccuracyPct: accuracyPct,
+      officialEntry: savedEntry,
+      gradedBreakdown,
+      reviewQuestions: weeklyQuestions,
+      ...standings,
+    });
+  } catch (error) {
+    console.error('Submit weekly challenge error:', error);
+    res.status(500).json({ error: 'Could not submit weekly challenge.' });
+  }
+});
+
+// ==================== SEO ROBOTS, SITEMAP & DYNAMIC OG URLS ====================
+
+function resolvePublicOrigin(req: express.Request): string {
+  const configured = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
+  if (configured && /^https?:\/\//i.test(configured)) {
+    return configured;
+  }
+  const protoHeader = (req.headers['x-forwarded-proto'] as string | undefined) || req.protocol || 'https';
+  const proto = protoHeader.split(',')[0].trim() || 'https';
+  const hostHeader = ((req.headers['x-forwarded-host'] as string | undefined) || req.headers.host || '').split(',')[0].trim();
+  return hostHeader ? `${proto}://${hostHeader}` : 'https://smartyou.ng';
+}
+
+function injectAbsoluteSeoMeta(html: string, req: express.Request): string {
+  const origin = resolvePublicOrigin(req);
+  const cleanPath = (req.path || '/').replace(/[^a-zA-Z0-9/_-]/g, '') || '/';
+  const canonicalUrl = `${origin}${cleanPath === '/' ? '/' : cleanPath}`;
+  const ogImageUrl = `${origin}/og-smartyou.jpg`;
+
+  let next = html
+    .replace(/content="\/og-smartyou\.jpg"/g, `content="${ogImageUrl}"`)
+    .replace(/<link rel="canonical"[^>]*>/gi, '')
+    .replace(/<meta property="og:url"[^>]*>/gi, '');
+
+  const injectedTags = `\n    <link rel="canonical" href="${canonicalUrl}" />\n    <meta property="og:url" content="${canonicalUrl}" />`;
+  return next.replace('</head>', `${injectedTags}\n  </head>`);
+}
+
+app.get('/robots.txt', (req, res) => {
+  const origin = resolvePublicOrigin(req);
+  res
+    .type('text/plain; charset=utf-8')
+    .send(
+      [
+        'User-agent: *',
+        'Allow: /',
+        'Disallow: /api/',
+        '',
+        `Sitemap: ${origin}/sitemap.xml`,
+      ].join('\n')
+    );
+});
+
+app.get('/sitemap.xml', (req, res) => {
+  const origin = resolvePublicOrigin(req);
+  const today = new Date().toISOString().slice(0, 10);
+  const routes = ['/', '/duels'];
+  const urls = routes
+    .map(
+      (route) =>
+        `  <url>\n    <loc>${origin}${route}</loc>\n    <lastmod>${today}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>${route === '/' ? '1.0' : '0.7'}</priority>\n  </url>`
+    )
+    .join('\n');
+  res
+    .type('application/xml; charset=utf-8')
+    .send(
+      `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>`
+    );
+});
+
 // ==================== VITE / STATIC SERVING ====================
 
 async function startServer() {
@@ -4972,6 +6686,7 @@ export class ErrorOverlay extends HTMLElement {}
     const distDir = path.resolve(__dirname, 'dist');
     app.use(
       express.static(distDir, {
+        index: false,
         maxAge: '30d',
         immutable: true,
         setHeaders(res, filePath) {
@@ -4981,11 +6696,12 @@ export class ErrorOverlay extends HTMLElement {}
         },
       })
     );
-    app.get('*', (_req, res) => {
+    app.get('*', (req, res) => {
       const indexFile = path.join(distDir, 'index.html');
       if (fs.existsSync(indexFile)) {
+        const html = fs.readFileSync(indexFile, 'utf8');
         res.setHeader('Cache-Control', 'no-cache');
-        res.sendFile(indexFile);
+        res.type('text/html; charset=utf-8').send(injectAbsoluteSeoMeta(html, req));
       } else {
         res.status(404).send('Build not found. Run npm run build first.');
       }
@@ -4994,6 +6710,10 @@ export class ErrorOverlay extends HTMLElement {}
 
   httpServer.listen(port, '0.0.0.0', () => {
     console.log(`SmartYou server listening on http://0.0.0.0:${port}`);
+    // Warm DB seed + coverage cache in background so first visitor hits warm memory
+    void buildCoveragePayload().catch((err) => {
+      console.warn('Startup coverage warmup skipped:', err?.message || err);
+    });
   });
 }
 

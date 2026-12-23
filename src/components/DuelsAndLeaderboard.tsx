@@ -8,16 +8,18 @@ import {
   Play,
   Radio,
   Send,
+  Share2,
   Swords,
   Trophy,
   Users,
   Wifi,
   WifiOff,
 } from 'lucide-react';
-import { apiFetch, getAuthToken } from '../lib/api';
+import { apiFetch, getAuthToken, resolveWsUrl } from '../lib/api';
 import { useUiPreferences } from '../lib/uiPreferences';
 import { SEED_SKILLS } from '../data/seedSkills';
 import { MathFormulaText } from './MathFormulaText';
+import { ShareScoreCardModal } from './ShareScoreCardModal';
 
 const COVERED_SUBJECTS: string[] = Array.from(new Set(SEED_SKILLS.map((sk) => sk.subject)));
 
@@ -101,6 +103,7 @@ export const DuelsAndLeaderboard: React.FC<DuelsAndLeaderboardProps> = ({
   const [elapsedSec, setElapsedSec] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [resultReview, setResultReview] = useState<any | null>(null);
+  const [showShareCard, setShowShareCard] = useState(false);
 
   const wsRef = useRef<WebSocket | null>(null);
   const latestProgressRef = useRef<{ answeredCount: number; currentIndex: number }>({
@@ -178,8 +181,7 @@ export const DuelsAndLeaderboard: React.FC<DuelsAndLeaderboardProps> = ({
       if (disposed) return;
       setWsStatus(reconnectAttempt === 0 ? 'connecting' : 'reconnecting');
 
-      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const wsUrl = `${proto}//${window.location.host}/ws/duels?duelId=${encodeURIComponent(String(duelId))}`;
+      const wsUrl = resolveWsUrl(`/ws/duels?duelId=${encodeURIComponent(String(duelId))}`);
       let socket: WebSocket;
       try {
         socket = new WebSocket(wsUrl);
@@ -680,11 +682,19 @@ export const DuelsAndLeaderboard: React.FC<DuelsAndLeaderboardProps> = ({
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
+                onClick={() => setShowShareCard(true)}
+                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#0B6E4F] px-4 py-2 text-xs font-semibold text-white hover:bg-[#09593F]"
+              >
+                <Share2 className="h-3.5 w-3.5" />
+                WhatsApp Card
+              </button>
+              <button
+                type="button"
                 onClick={() => handleCopyCode(d.code)}
                 className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/50 px-3.5 py-2 font-mono text-xs font-bold text-[#0B6E4F] dark:text-emerald-300"
               >
                 <Copy className="h-3.5 w-3.5" />
-                {copiedCode === d.code ? 'Copied invite link!' : `Share code: ${d.code}`}
+                {copiedCode === d.code ? 'Copied invite link!' : `Code: ${d.code}`}
               </button>
               <button
                 type="button"
@@ -699,6 +709,34 @@ export const DuelsAndLeaderboard: React.FC<DuelsAndLeaderboardProps> = ({
               </button>
             </div>
           </div>
+
+          {showShareCard && (
+            <ShareScoreCardModal
+              payload={{
+                kind: 'duel',
+                studentName: d.creatorName || 'SmartYou Challenger',
+                kicker: `1v1 Subject Duel · ${d.exam} ${d.year}`,
+                headline: `${d.subject} Head-to-Head Challenge`,
+                heroScore:
+                  d.creatorScore !== null && d.creatorScore !== undefined
+                    ? `${d.creatorScore} / ${d.questionCount || 10}`
+                    : `${d.questionCount || 10} Qs`,
+                heroSublabel: d.winnerLabel || 'Same 10 questions · fastest & sharpest wins',
+                badgeLine: `${d.exam} ${d.year} Official Duel`,
+                codeLabel: 'Duel Code',
+                codeValue: d.code,
+                stats: [
+                  { label: 'Creator', value: d.creatorScore !== null ? `${d.creatorScore}/${d.questionCount || 10}` : 'Live' },
+                  { label: 'Speed', value: formatMs(d.creatorTimeMs) },
+                  { label: 'Challenger', value: d.challengerScore !== null ? `${d.challengerScore}/${d.questionCount || 10}` : 'Open' },
+                ],
+                challengePrompt: `Beat my ${d.subject} (${d.exam} ${d.year}) 10-question sprint! Join with code ${d.code}:`,
+                shareUrl: `${window.location.origin}/duels/${encodeURIComponent(d.code)}`,
+                filenameSlug: `smartyou-duel-${d.code.toLowerCase()}`,
+              }}
+              onClose={() => setShowShareCard(false)}
+            />
+          )}
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 p-4">

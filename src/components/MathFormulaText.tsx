@@ -1,9 +1,33 @@
-import React, { useMemo } from 'react';
-import katex from 'katex';
+import React, { useEffect, useMemo, useState } from 'react';
 
 interface MathFormulaTextProps {
   text: string | null | undefined;
   className?: string;
+}
+
+type KatexModule = typeof import('katex');
+
+let cachedKatex: KatexModule['default'] | null = null;
+let katexLoadPromise: Promise<KatexModule['default'] | null> | null = null;
+
+/**
+ * Loads KaTeX JS + stylesheet on demand the first time a real math or chemistry
+ * formula appears on screen. Non-STEM screens and the landing page pay 0 KB.
+ */
+function loadKatexAsync(): Promise<KatexModule['default'] | null> {
+  if (cachedKatex) return Promise.resolve(cachedKatex);
+  if (!katexLoadPromise) {
+    katexLoadPromise = Promise.all([
+      import('katex'),
+      import('katex/dist/katex.min.css'),
+    ])
+      .then(([mod]) => {
+        cachedKatex = mod.default;
+        return cachedKatex;
+      })
+      .catch(() => null);
+  }
+  return katexLoadPromise;
 }
 
 const CHEM_FORMULA_RE =
@@ -30,14 +54,17 @@ function toLatex(raw: string, kind: 'latex' | 'log' | 'sqrt' | 'power' | 'chem')
     return `\\sqrt{${inner}}`;
   }
   if (kind === 'chem') {
-    // Convert digits following element letters or ')' into subscripts cleanly
-    return raw.replace(/([A-Za-z)])(\d+)/g, (_, sym, num) => `${sym}_{${num}}`).replace(/([A-Za-z]+)/g, '\\mathrm{$1}');
+    return raw
+      .replace(/([A-Za-z)])(\d+)/g, (_, sym, num) => `${sym}_{${num}}`)
+      .replace(/([A-Za-z]+)/g, '\\mathrm{$1}');
   }
-  // power expression e.g. m/s^2, 10^-3, x^2, t^{2}
   const normalized = raw.replace(/\^(-?\d+)/g, '^{$1}');
   if (normalized.includes('/')) {
     const [num, den] = normalized.split('/');
-    return `\\mathrm{${num.trim()}}/\\mathrm{${den.trim()}}`.replace(/\\mathrm\{([^}]*)\^\{([^}]+)\}\}/g, '\\mathrm{$1}^{$2}');
+    return `\\mathrm{${num.trim()}}/\\mathrm{${den.trim()}}`.replace(
+      /\\mathrm\{([^}]*)\^\{([^}]+)\}\}/g,
+      '\\mathrm{$1}^{$2}'
+    );
   }
   if (/^\d+\^/.test(normalized)) {
     return normalized;
@@ -45,9 +72,14 @@ function toLatex(raw: string, kind: 'latex' | 'log' | 'sqrt' | 'power' | 'chem')
   return normalized.replace(/^([A-Za-z]{2,})\^/, '\\mathrm{$1}^');
 }
 
-function renderSafeKatex(latex: string, displayMode = false): string {
+function renderSafeKatex(
+  katexLib: KatexModule['default'] | null,
+  latex: string,
+  displayMode = false
+): string {
+  if (!katexLib) return '';
   try {
-    return katex.renderToString(latex, {
+    return katexLib.renderToString(latex, {
       displayMode,
       throwOnError: false,
       trust: false,
@@ -62,6 +94,7 @@ function renderSafeKatex(latex: string, displayMode = false): string {
 interface Segment {
   type: 'text' | 'math';
   value: string;
+  raw?: string;
   displayMode?: boolean;
 }
 
@@ -78,17 +111,17 @@ function tokenizeMath(input: string): Segment[] {
 
     const [full, blockLatex, inlineLatex, logToken, sqrtToken, powerToken, chemToken] = match;
     if (blockLatex !== undefined) {
-      segments.push({ type: 'math', value: toLatex(blockLatex, 'latex'), displayMode: true });
+      segments.push({ type: 'math', value: toLatex(blockLatex, 'latex'), raw: blockLatex, displayMode: true });
     } else if (inlineLatex !== undefined) {
-      segments.push({ type: 'math', value: toLatex(inlineLatex, 'latex'), displayMode: false });
+      segments.push({ type: 'math', value: toLatex(inlineLatex, 'latex'), raw: inlineLatex, displayMode: false });
     } else if (logToken !== undefined) {
-      segments.push({ type: 'math', value: toLatex(logToken, 'log'), displayMode: false });
+      segments.push({ type: 'math', value: toLatex(logToken, 'log'), raw: full, displayMode: false });
     } else if (sqrtToken !== undefined) {
-      segments.push({ type: 'math', value: toLatex(sqrtToken, 'sqrt'), displayMode: false });
+      segments.push({ type: 'math', value: toLatex(sqrtToken, 'sqrt'), raw: full, displayMode: false });
     } else if (powerToken !== undefined) {
-      segments.push({ type: 'math', value: toLatex(powerToken, 'power'), displayMode: false });
+      segments.push({ type: 'math', value: toLatex(powerToken, 'power'), raw: full, displayMode: false });
     } else if (chemToken !== undefined) {
-      segments.push({ type: 'math', value: toLatex(chemToken, 'chem'), displayMode: false });
+      segments.push({ type: 'math', value: toLatex(chemToken, 'chem'), raw: full, displayMode: false });
     } else {
       segments.push({ type: 'text', value: full });
     }
@@ -104,17 +137,32 @@ function tokenizeMath(input: string): Segment[] {
 }
 
 /**
- * Renders exam text cleanly while automatically typesetting inline LaTeX ($...$),
- * scientific exponents (m/s^2, 10^-3, x^2), log_10, sqrt(...), and common chemical
- * formulas (H2SO4, CO2, CaCO3, etc.) using KaTeX with trust: false.
+ * Renders exam text cleanly while lazily loading KaTeX only when inline LaTeX ($...$),
+ * scientific exponents (m/s^2, 10^-3, x^2), log_10, sqrt(...), or chemical formulas appear.
  */
 export const MathFormulaText: React.FC<MathFormulaTextProps> = ({ text, className }) => {
   const content = text ?? '';
+  const [katexLib, setKatexLib] = useState<KatexModule['default'] | null>(() => cachedKatex);
 
   const segments = useMemo(() => {
     if (!content) return [];
     return tokenizeMath(content);
   }, [content]);
+
+  const hasMath = useMemo(() => segments.some((s) => s.type === 'math'), [segments]);
+
+  useEffect(() => {
+    if (!hasMath || katexLib) return;
+    let active = true;
+    loadKatexAsync().then((loaded) => {
+      if (active && loaded) {
+        setKatexLib(() => loaded);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [hasMath, katexLib]);
 
   if (!content) return null;
 
@@ -124,9 +172,13 @@ export const MathFormulaText: React.FC<MathFormulaTextProps> = ({ text, classNam
         if (seg.type === 'text') {
           return <React.Fragment key={idx}>{seg.value}</React.Fragment>;
         }
-        const html = renderSafeKatex(seg.value, Boolean(seg.displayMode));
+        const html = renderSafeKatex(katexLib, seg.value, Boolean(seg.displayMode));
         if (!html) {
-          return <React.Fragment key={idx}>{seg.value}</React.Fragment>;
+          return (
+            <span key={idx} className="font-mono text-[0.95em]">
+              {seg.raw || seg.value}
+            </span>
+          );
         }
         return (
           <span
