@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   ArrowRight,
   BookOpen,
+  Calculator,
   Calendar,
   Check,
   ChevronDown,
@@ -9,9 +10,11 @@ import {
   Clock,
   Copy,
   Download,
+  Gamepad2,
   Headphones,
   MessageCircle,
   Play,
+  Presentation,
   School,
   Share2,
   ShieldCheck,
@@ -32,6 +35,10 @@ import {
   saveOfflineStudyPack,
   type OfflineStudyPack,
 } from '../engine/offlineQueue';
+import {
+  PENDING_HERO_ATTEMPT_KEY,
+  type SavedHeroAttempt,
+} from '../engine/landingQuiz';
 
 interface HomeDashboardProps {
   userId: number;
@@ -40,7 +47,19 @@ interface HomeDashboardProps {
   onStartPlan: (skillId: string | null) => void;
   onReviewMistakes: () => void;
   onOpenCatalogue: () => void;
-  onOpenHubSection?: (section: 'papers' | 'essays' | 'labs' | 'passages' | 'weekly' | 'audio_drill') => void;
+  onOpenHubSection?: (
+    section:
+      | 'papers'
+      | 'post_utme'
+      | 'essays'
+      | 'labs'
+      | 'passages'
+      | 'weekly'
+      | 'audio_drill'
+      | 'smartboard'
+      | 'formulas'
+      | 'arcade'
+  ) => void;
   onStartMock: () => void;
   onResumeDiagnostic: () => void;
   onProfileUpdated: (profile: any) => void;
@@ -96,6 +115,20 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   const [savingProfile, setSavingProfile] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [resumableSession, setResumableSession] = useState<{
+    kind: 'practice' | 'paper';
+    title: string;
+    detail: string;
+    skillId?: string | null;
+  } | null>(null);
+  const [savedWarmup, setSavedWarmup] = useState<SavedHeroAttempt | null>(() => {
+    try {
+      const raw = localStorage.getItem(PENDING_HERO_ATTEMPT_KEY);
+      return raw ? (JSON.parse(raw) as SavedHeroAttempt) : null;
+    } catch {
+      return null;
+    }
+  });
 
   const openProfileEditor = () => {
     setEditExams(Array.isArray(profile?.exams) && profile.exams.length > 0 ? [...profile.exams] : ['UTME']);
@@ -273,9 +306,105 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   };
 
   useEffect(() => {
-    loadData();
-    loadOfflinePacks();
+    setDailyMinutes(profile?.dailyMinutes || 20);
+  }, [profile?.dailyMinutes]);
+
+  useEffect(() => {
+    let active = true;
+    const run = async () => {
+      setLoading(true);
+      setError(null);
+      try {
+        const [bRes, cRes, clsRes, ttRes, refRes] = await Promise.all([
+          apiFetch('/api/briefing'),
+          apiFetch('/api/coverage'),
+          apiFetch('/api/classrooms').catch(() => ({ classrooms: [], assignments: [] })),
+          apiFetch('/api/timetable').catch(() => null),
+          apiFetch('/api/referrals/me').catch(() => null),
+        ]);
+        if (!active) return;
+        setBriefingData(bRes);
+        setCoverage(cRes);
+        setTimetable(ttRes);
+        setReferralData(refRes?.referralCode ? refRes : null);
+        if (ttRes?.weekPlan?.length > 0) {
+          const todayEntry = ttRes.weekPlan.find((d: any) => d.isToday) || ttRes.weekPlan[0];
+          setSelectedDayIso((prev) =>
+            prev && ttRes.weekPlan.some((d: any) => d.dateIso === prev) ? prev : todayEntry.dateIso
+          );
+        } else {
+          setSelectedDayIso(null);
+        }
+        const nextAssignments = clsRes.assignments || [];
+        setClassroomData({
+          classrooms: clsRes.classrooms || [],
+          assignments: nextAssignments,
+        });
+        setShowClassroomDrawer(nextAssignments.some((a: any) => !a.isComplete));
+      } catch (err: any) {
+        if (!active) return;
+        setError(err?.message || 'Unable to load your study briefing.');
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+
+    const runPacks = async () => {
+      try {
+        const list = await listOfflineStudyPacksForUser(userId);
+        if (!active) return;
+        const map: Record<string, OfflineStudyPack> = {};
+        for (const p of list) {
+          map[p.subject] = p;
+        }
+        setOfflinePacks(map);
+      } catch {
+        if (active) setOfflinePacks({});
+      }
+    };
+
+    run();
+    runPacks();
+    return () => {
+      active = false;
+    };
   }, [profile?.dailyMinutes, profile?.diagnosticStatus, userId]);
+
+  useEffect(() => {
+    try {
+      const practiceRaw = localStorage.getItem(`smartyou_paused_practice_v1_${userId}`);
+      if (practiceRaw) {
+        const parsed = JSON.parse(practiceRaw);
+        if (parsed?.question?.subject) {
+          setResumableSession({
+            kind: 'practice',
+            title: `${parsed.question.subject} · ${parsed.question.topic || 'Guided Practice'}`,
+            detail: `${parsed.sessionItems?.length || 0} item(s) completed · pick up right where you paused`,
+            skillId: parsed.question.skillId || null,
+          });
+          return;
+        }
+      }
+      const scopedPaperRaw = localStorage.getItem(`smartyou_paused_paper_v1_${userId}`);
+      const legacyPaperRaw = scopedPaperRaw || localStorage.getItem('smartyou_paused_paper_v1');
+      if (legacyPaperRaw) {
+        const parsed = JSON.parse(legacyPaperRaw);
+        const belongsToUser =
+          scopedPaperRaw !== null || !parsed?.userId || Number(parsed.userId) === Number(userId);
+        if (belongsToUser && parsed?.studyPaper?.questions?.length > 0) {
+          setResumableSession({
+            kind: 'paper',
+            title: `${parsed.studyPaper.subject} · ${parsed.studyPaper.exam} ${parsed.studyPaper.year}`,
+            detail: `Question ${(parsed.studyIdx || 0) + 1} of ${parsed.studyPaper.questions.length} saved`,
+          });
+          return;
+        }
+      }
+      setResumableSession(null);
+    } catch {
+      setResumableSession(null);
+    }
+  }, [userId]);
 
   const handleChangeMinutes = async (mins: number) => {
     setDailyMinutes(mins);
@@ -302,9 +431,25 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     return (
       <div
         role="alert"
-        className="rounded-2xl border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/40 p-6 text-sm text-red-900 dark:text-red-200"
+        className="rounded-2xl border border-red-200 bg-red-50 p-6 text-sm text-red-900 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200"
       >
-        {error}
+        <p className="font-semibold">We could not load your study dashboard right now.</p>
+        <p className="mt-1 text-xs leading-relaxed opacity-90">{error}</p>
+        <div className="mt-4 flex flex-wrap gap-2.5">
+          <button
+            type="button"
+            onClick={() => loadData()}
+            className="inline-flex min-h-[40px] items-center justify-center rounded-lg bg-[#084C37] px-4 text-xs font-semibold text-white hover:bg-[#063A2A]"
+          >
+            Try loading again
+          </button>
+          <a
+            href="/"
+            className="inline-flex min-h-[40px] items-center justify-center rounded-lg border border-red-300 bg-white px-4 text-xs font-semibold text-red-900 hover:bg-red-100/60 dark:border-red-800 dark:bg-transparent dark:text-red-100"
+          >
+            Back to home
+          </a>
+        </div>
       </div>
     );
   }
@@ -342,45 +487,6 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     if (day.focusType === 'cbt_mock') return 'Start timed CBT mock';
     return 'Review due cards';
   };
-
-  const [resumableSession, setResumableSession] = useState<{
-    kind: 'practice' | 'paper';
-    title: string;
-    detail: string;
-    skillId?: string | null;
-  } | null>(null);
-
-  useEffect(() => {
-    try {
-      const practiceRaw = localStorage.getItem(`smartyou_paused_practice_v1_${userId}`);
-      if (practiceRaw) {
-        const parsed = JSON.parse(practiceRaw);
-        if (parsed?.question?.subject) {
-          setResumableSession({
-            kind: 'practice',
-            title: `${parsed.question.subject} · ${parsed.question.topic || 'Guided Practice'}`,
-            detail: `${parsed.sessionItems?.length || 0} item(s) completed · pick up right where you paused`,
-            skillId: parsed.question.skillId || null,
-          });
-          return;
-        }
-      }
-      const paperRaw = localStorage.getItem('smartyou_paused_paper_v1');
-      if (paperRaw) {
-        const parsed = JSON.parse(paperRaw);
-        if (parsed?.studyPaper?.questions?.length > 0) {
-          setResumableSession({
-            kind: 'paper',
-            title: `${parsed.studyPaper.subject} · ${parsed.studyPaper.exam} ${parsed.studyPaper.year}`,
-            detail: `Question ${(parsed.studyIdx || 0) + 1} of ${parsed.studyPaper.questions.length} saved`,
-          });
-          return;
-        }
-      }
-    } catch {
-      // ignore storage errors
-    }
-  }, [userId]);
 
   const handleExportTimetableIcs = () => {
     const days = timetable?.weekPlan || [];
@@ -446,8 +552,63 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     ? briefingData.utmeEstimate.label
     : `${briefingData?.summary?.masteredOrStrongCount ?? 0} topics strong`;
 
+  const dismissSavedWarmup = () => {
+    try {
+      localStorage.removeItem(PENDING_HERO_ATTEMPT_KEY);
+    } catch {
+      // ignore
+    }
+    setSavedWarmup(null);
+  };
+
   return (
     <div className="space-y-7 sy-enter">
+      {/* SAVED LANDING WARM-UP HANDOFF */}
+      {savedWarmup && (
+        <div
+          data-testid="dashboard-saved-warmup"
+          className="flex flex-col justify-between gap-3 rounded-2xl border border-emerald-300/80 bg-emerald-50/70 px-5 py-4 sm:flex-row sm:items-center dark:border-emerald-700/60 dark:bg-emerald-950/35"
+        >
+          <div className="min-w-0">
+            <p className="font-mono text-[11px] font-semibold tracking-wider text-[#084C37] uppercase dark:text-emerald-300">
+              Saved from your warm-up
+            </p>
+            <p className="mt-0.5 text-sm font-semibold text-stone-950 dark:text-stone-50">
+              {savedWarmup.followUpPick
+                ? savedWarmup.followUpCorrect
+                  ? 'Physics Motion warm-up carried over (36 m solved cleanly)'
+                  : 'Physics Motion warm-up saved — average speed flagged for quick review'
+                : 'Physics Motion warm-up carried over into your workspace'}
+            </p>
+            <p className="mt-0.5 text-xs text-stone-600 dark:text-stone-300">
+              {savedWarmup.needsAverageSpeedReview
+                ? 'Continue with guided Kinematics practice to lock in average speed from rest.'
+                : 'Ready to build on this momentum with more WASSCE & UTME Kinematics questions.'}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                dismissSavedWarmup();
+                onStartPlan('phy_kinematics_distance');
+              }}
+              className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg bg-[#084C37] px-4 text-xs font-semibold text-white hover:bg-[#063A2A] dark:bg-emerald-600 dark:hover:bg-emerald-500"
+            >
+              Practise Physics Motion
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={dismissSavedWarmup}
+              className="inline-flex min-h-[40px] items-center justify-center rounded-lg border border-stone-300 bg-white px-3 text-xs font-medium text-stone-700 hover:bg-stone-50 dark:border-white/15 dark:bg-transparent dark:text-stone-200"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* 0. 1-TAP RESUME LAST STUDY SESSION BANNER */}
       {resumableSession && (
         <div className="rounded-2xl border border-[#084C37]/20 bg-[#084C37]/[0.05] px-5 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 dark:border-emerald-400/20 dark:bg-emerald-950/30">
@@ -909,6 +1070,38 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                     <>
                       <button
                         type="button"
+                        onClick={() => onOpenHubSection('smartboard')}
+                        className="inline-flex min-h-[34px] items-center gap-1.5 whitespace-nowrap hover:text-[#084C37] hover:underline underline-offset-4 dark:hover:text-emerald-300 cursor-pointer"
+                      >
+                        <Presentation className="h-3.5 w-3.5 text-[#084C37] dark:text-emerald-400" />
+                        SmartBoard AI Teacher
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onOpenHubSection('formulas')}
+                        className="inline-flex min-h-[34px] items-center gap-1.5 whitespace-nowrap hover:text-[#084C37] hover:underline underline-offset-4 dark:hover:text-emerald-300 cursor-pointer"
+                      >
+                        <Calculator className="h-3.5 w-3.5 text-[#084C37] dark:text-emerald-400" />
+                        Formula Vault
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onOpenHubSection('post_utme')}
+                        className="inline-flex min-h-[34px] items-center gap-1.5 whitespace-nowrap hover:text-[#084C37] hover:underline underline-offset-4 dark:hover:text-emerald-300 cursor-pointer"
+                      >
+                        <School className="h-3.5 w-3.5 text-[#084C37] dark:text-emerald-400" />
+                        Post-UTME &amp; NECO
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onOpenHubSection('arcade')}
+                        className="inline-flex min-h-[34px] items-center gap-1.5 whitespace-nowrap hover:text-[#084C37] hover:underline underline-offset-4 dark:hover:text-emerald-300 cursor-pointer"
+                      >
+                        <Gamepad2 className="h-3.5 w-3.5 text-[#084C37] dark:text-emerald-400" />
+                        CBT Arcade
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => onOpenHubSection('audio_drill')}
                         className="inline-flex min-h-[34px] items-center gap-1.5 whitespace-nowrap hover:text-[#084C37] hover:underline underline-offset-4 dark:hover:text-emerald-300 cursor-pointer"
                       >
@@ -1231,14 +1424,14 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 
         {/* Row 2: Verified Bank & Offline Study Packs */}
         <section>
-          <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4.5 sm:px-6">
+          <div className="flex flex-col gap-3 px-5 py-4.5 sm:flex-row sm:items-center sm:justify-between sm:px-6">
             <button
               type="button"
               aria-expanded={showCoverageDrawer}
               onClick={() => setShowCoverageDrawer((v) => !v)}
-              className="flex flex-1 items-center gap-3.5 text-left min-w-0"
+              className="flex w-full items-start gap-3.5 text-left min-w-0 sm:flex-1 sm:items-center"
             >
-              <ShieldCheck className="h-5 w-5 text-[#084C37] dark:text-emerald-400 shrink-0" />
+              <ShieldCheck className="mt-0.5 h-5 w-5 text-[#084C37] dark:text-emerald-400 shrink-0 sm:mt-0" />
               <div className="min-w-0">
                 <h2 className="text-sm font-semibold text-stone-950 dark:text-stone-50">
                   Verified Bank &amp; Offline Study Packs
@@ -1251,7 +1444,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               </div>
             </button>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 pl-8 shrink-0 sm:pl-0">
               <button
                 type="button"
                 disabled={downloadingSubject !== null}
@@ -1386,19 +1579,19 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
           };
           return (
             <section>
-              <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4.5 sm:px-6">
+              <div className="flex flex-col gap-3 px-5 py-4.5 sm:flex-row sm:items-center sm:justify-between sm:px-6">
                 <button
                   type="button"
                   aria-expanded={showSquadDrawer}
                   onClick={() => setShowSquadDrawer((v) => !v)}
-                  className="flex flex-1 items-center gap-3.5 text-left min-w-0"
+                  className="flex w-full items-start gap-3.5 text-left min-w-0 sm:flex-1 sm:items-center"
                 >
-                  <Users className="h-5 w-5 text-[#084C37] dark:text-emerald-400 shrink-0" />
+                  <Users className="mt-0.5 h-5 w-5 text-[#084C37] dark:text-emerald-400 shrink-0 sm:mt-0" />
                   <div className="min-w-0">
                     <h2 className="text-sm font-semibold text-stone-950 dark:text-stone-50">
                       Study Squad &amp; WhatsApp Readiness Card
                     </h2>
-                    <p className="text-xs text-stone-500 dark:text-stone-400 tabular-nums truncate">
+                    <p className="text-xs text-stone-500 dark:text-stone-400 tabular-nums">
                       Invite code <span className="font-mono font-semibold text-stone-700 dark:text-stone-300">{referralData.referralCode}</span> ·{' '}
                       {referralData.invitedCount === 0
                         ? 'Invite classmates to revise and duel together'
@@ -1407,7 +1600,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                   </div>
                 </button>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 pl-8 shrink-0 sm:pl-0">
                   <button
                     type="button"
                     onClick={() => setShowReadinessCard(true)}

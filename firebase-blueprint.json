@@ -1,0 +1,189 @@
+{
+  "entities": {
+    "UserCloudProfile": {
+      "title": "UserCloudProfile",
+      "description": "Private owner-scoped cloud profile metadata for syncing SmartYou study tools across devices.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the profile owner."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Student or educator display name."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 180,
+          "description": "Verified account email address (PII, owner-only read)."
+        },
+        "preferredExam": {
+          "type": "string",
+          "enum": ["UTME", "WASSCE", "BOTH"],
+          "description": "Primary Nigerian examination track."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when cloud profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when cloud profile was last updated."
+        }
+      },
+      "required": ["ownerId", "displayName", "email", "preferredExam", "createdAt", "updatedAt"]
+    },
+    "CloudStudyNote": {
+      "title": "CloudStudyNote",
+      "description": "Saved document analysis summary, grounded research brief, or personal revision note owned by a single student.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the note owner."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Concise note or document title."
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "WAEC/JAMB subject label."
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["doc_analysis", "research_brief", "study_note"],
+          "description": "Category of saved cloud note."
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000,
+          "description": "Structured summary text."
+        },
+        "keyPoints": {
+          "type": "array",
+          "description": "Up to 12 concise bullet points extracted from the document or research."
+        },
+        "sourceLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Origin filename or research query label."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when saved."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last edited."
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "subject",
+        "kind",
+        "summary",
+        "keyPoints",
+        "sourceLabel",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DecisionCheckLog": {
+      "title": "DecisionCheckLog",
+      "description": "Calibrated Decisions API rubric score or classification snapshot saved to a student's cloud history.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["rubric_score", "subject_route", "readiness_gate"],
+          "description": "Decision evaluation preset used."
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Classified or target subject."
+        },
+        "promptExcerpt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "description": "Short excerpt of the evaluated text."
+        },
+        "verdictLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Top choice, rubric band, or gate summary."
+        },
+        "confidence": {
+          "type": "number",
+          "description": "Calibrated confidence in [0, 1]."
+        },
+        "score": {
+          "type": "number",
+          "description": "Normalized score or probability in [0, 1]."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when logged."
+        }
+      },
+      "required": [
+        "ownerId",
+        "mode",
+        "subject",
+        "promptExcerpt",
+        "verdictLabel",
+        "confidence",
+        "score",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserCloudProfile" },
+      "description": "Private owner-only cloud profile document for a signed-in Firebase user."
+    },
+    "/users/{userId}/studyNotes/{noteId}": {
+      "schema": { "$ref": "#/entities/CloudStudyNote" },
+      "description": "Owner-scoped saved document analyses, grounded research briefs, and revision notes."
+    },
+    "/users/{userId}/decisionLogs/{logId}": {
+      "schema": { "$ref": "#/entities/DecisionCheckLog" },
+      "description": "Owner-scoped calibrated Decisions API rubric and routing checks."
+    }
+  }
+}

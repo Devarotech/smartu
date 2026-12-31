@@ -6,6 +6,7 @@ import {
   summarizeDiagnostic,
 } from './adaptive';
 import { formatRelativePracticeDay, generateReturningBriefing } from './briefing';
+import { cosineSimilarity } from '../lib/geminiAdvanced';
 import {
   getDueFlashcards,
   hasExistingMisconceptionCard,
@@ -1344,6 +1345,23 @@ test('Proof 24 (Phase 4 Provenance & Release Parity): Unlicensed sets never clai
   assert.equal(/official past paper/i.test(assembled.provenanceLabel), false);
   assert.ok(APP_RELEASE.capabilities.includes('separated-licensed-vs-practice-sets'));
   assert.ok(APP_RELEASE.capabilities.includes('client-server-release-parity-check'));
+});
+
+test('Proof 25 (v3.0.0 AI Study Studio & Cloud Sync): Cosine similarity ranking and new capabilities are registered', () => {
+  assert.equal(Math.round(cosineSimilarity([1, 0, 0], [1, 0, 0]) * 1000) / 1000, 1);
+  assert.equal(Math.round(cosineSimilarity([1, 0, 0], [0, 1, 0]) * 1000) / 1000, 0);
+  assert.equal(Math.round(cosineSimilarity([1, 0], [-1, 0]) * 1000) / 1000, -1);
+  assert.equal(cosineSimilarity([], []), 0);
+  assert.equal(cosineSimilarity([1, 2], [1, 2, 3]), 0);
+  assert.ok(
+    cosineSimilarity([0.9, 0.2, 0.1], [0.85, 0.25, 0.1]) >
+      cosineSimilarity([0.9, 0.2, 0.1], [0.1, 0.1, 0.95])
+  );
+  assert.equal(APP_RELEASE.version, '3.0.0');
+  assert.ok(APP_RELEASE.capabilities.includes('firebase-auth-and-firestore-cloud-notes'));
+  assert.ok(APP_RELEASE.capabilities.includes('gemini-decision-2-calibrated-rubric-routing'));
+  assert.ok(APP_RELEASE.capabilities.includes('gemini-embedding-2-multimodal-semantic-match'));
+  assert.ok(APP_RELEASE.capabilities.includes('gemini-helium-office-pdf-document-analyst'));
 });
 
 

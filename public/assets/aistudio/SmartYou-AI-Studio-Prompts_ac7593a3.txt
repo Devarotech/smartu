@@ -1,0 +1,41 @@
+SMARTYOU   /   GOOGLE AI STUDIO
+Four repair prompts for the existing project
+
+Use one prompt at a time. Start with 1 while the preview shows the error. Review its test results before moving to 2. The preview findings below are from 30 December 2026. Line numbers may move.
+
+01   RESTORE THE STUDENT DASHBOARD
+
+Work in the existing SmartYou project. Preserve the design, student data, authentication and current features. Keep changes in the project preview. Do not deploy, push to a remote, clear storage or remove existing work.
+
+Reproduce the crash by opening the built-in Amina SS3 Science demo, or use the error already in the preview. After “Loading your study dashboard”, SmartYou shows “Rendered more hooks than during the previous render.” Reload repeats it. React reported that hook 31 in HomeDashboard changed from undefined to useState after useEffect. The preview stack pointed to HomeDashboard.tsx at 275:50. Locate the corresponding source in the current build.
+
+Trace every loading, missing-data, error, role and success return in HomeDashboard and its custom hooks. Make the hook order stable. Move unconditional hooks before early returns with safe initial values, or render the loaded dashboard as a separate component with its own hooks. Guard data-dependent work inside effects. Preserve all existing state, cover transitions when the user changes, and keep the error boundary. Do not hide the exception or replace the dashboard with mock data. Give the error screen a working “Back to home” that can leave a demo without deleting real progress. Keep technical details in developer logs.
+
+Test the transition from pending data to loaded data in the same mounted component, including slow loading, missing data, errors and retry. Start Amina, refresh, navigate to Practice and back, exit the demo, then repeat with Chidi. Check the teacher demo separately. Verify no hook-order warnings, no crash on refresh and no cross-profile progress. Use only demo data. Run the available lint, type, build and regression tests and show actual results. Report changed files, cause, test evidence and anything still unverified. Stop after this repair.
+
+02   MAKE THE CUT-OFF CALCULATOR CONSISTENT
+
+In the existing preview, repair the admissions estimate. Preserve other features and do not publish. Reproduce using UTME 360 and three B3 plus two C4 grades. UI Law described weights of 50% UTME and 50% screening. OAU Computer Engineering described 50% UTME, 10% O’Level and 40% screening. Both displayed 45/50, 14.8/20 and 20.5/30, totalling 80.3%. Treat these as observations of the app. University rules need separate verification.
+
+Use one scoring definition per institution, course and admission cycle to generate inputs, the explanation, weights, score and maximum points. Source each rule and cut-off from a dated, verifiable institutional publication. If unavailable, show “Illustrative example” or “Official data unavailable” and suppress the above-merit verdict. Never make up an official benchmark. Let students enter their actual screening score or clearly label and allow edits to a hypothetical score. Do not silently change the screening score when someone edits O’Level grades. Show eligibility checks separately from weighted marks. Accept valid scores across the full UTME scale, with a proper number field and clear validation.
+
+Test each supported formula with hand-calculated examples, min/max inputs, invalid inputs, the above pair and course switching. Confirm components sum to the shown total within rounding, maxima match their weights, results update from the same rule as the labels, and an unverified rule cannot produce a definitive verdict. Show the evidence and outstanding gaps. Stop before any unrelated change.
+
+03   FIX THE PHONE LAB AND PROTECT QUIZ PROGRESS
+
+Work only in the existing preview. Keep all tools and preserve current saved progress. In the 375 x 667 mobile preview, the practical lab expanded the document to 510 CSS pixels in a 360-pixel content area. At narrow widths, use min-width: 0 on grid children and a minmax(0, 1fr) track. Give the scale an accurate SVG viewBox and responsive sizing. If a readable scale needs zoom, confine it to an explicitly labelled ruler viewport. Keep readings and the whole slider visible. Do not mask layout bugs with overflow hidden on the page. Stack long rows gracefully. Display zero as “No correction” without a minus sign. Make the quick check reflect the chosen error or label it a separate example.
+
+At an observed 2.47 cm, verify +0.03 gives 2.44 cm, -0.02 gives 2.49 cm, and 0.00 gives 2.47 cm. Test the slider with touch and keyboard. Verify no sideways page scroll at 320, 360, 375, 390 and 430 CSS pixels. Retest 768, 1024 and 1440 widths.
+
+In mixed practice, answer Physics C and English B to get 1/2. Switch to Computer Studies and back. Restore each set’s question, answers, feedback and score by stable question IDs. Never silently reset an attempt. Offer a clearly labelled restart with confirmation if answers exist. Show a one-sentence correction above Next, then a short follow-up question and an expandable worked solution. Give feedback a screen-reader announcement. Verify tab switching, back/forward navigation, correct/wrong choices and that returning to an answered question never scores it twice. Report tests and remaining issues. Do not publish.
+
+04   LET STUDENTS EXPERIENCE THE TEACHING FIRST
+
+Polish the existing SmartYou landing page without replacing the app, removing features or deploying. Keep the ivory background, deep green, serif headlines and Nigerian examples. Make the primary action “Try one question” and show “Sign in” in the mobile header. Let “Start free” focus the first sign-up field. Move demo profiles into a secondary “Tour a dashboard” section. Keep the page usable with keyboard, 200% text zoom and reduced motion.
+
+Use the headline “Find out why you missed that mark.”
+Follow it with “Try a WAEC or JAMB question. See what went wrong, then practise the same skill on a fresh example.”
+
+On desktop pair the headline with a real interactive question. On a phone stack the question immediately beneath the short introduction. After the first answer, explain the specific error, use the existing danfo analogy and offer a new problem testing the same idea. Then offer “Save my progress” and preserve the attempt through sign-up. Use short tool labels that do not truncate, such as Quiz, Essay, Lab and Cut-offs. Label the pre-marked essay “Explore a marked essay” and distinguish entering an original essay from reading a sample. Keep navigation labels plain. Show the pilot size, method, dates and supporting source for +31 percentage points and 64% fewer errors, or remove the claims pending evidence. Give privacy, terms and support clear, working destinations.
+
+Test that the first question is reachable without an account, the mobile header opens sign-in directly, the first form field is visible after Start free, and the demo and real-account paths are distinct. Check empty/error/success states and keyboard focus. Compare before and after in mobile and desktop previews. Use authorised test accounts for any real authentication or syncing tests. Report actual passes, failures and untested items. Do not claim success based on a build alone.

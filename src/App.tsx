@@ -21,6 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiFetch, getAuthToken, setAuthToken } from './lib/api';
+import { FirebaseErrorBoundary, FirebaseProvider } from './lib/FirebaseContext';
 import { UiPreferencesProvider, useUiPreferences } from './lib/uiPreferences';
 import { CardListSkeleton, HomeDashboardSkeleton, ToastViewport } from './components/UiPrimitives';
 import {
@@ -93,17 +94,22 @@ interface AuthUser {
 
 const VALID_HUB_SECTIONS: HubSection[] = [
   'papers',
+  'post_utme',
   'essays',
   'labs',
   'passages',
   'weekly',
   'audio_drill',
+  'arcade',
   'syllabus',
+  'smartboard',
+  'formulas',
   'duels',
   'wordlab',
   'novels',
   'brochure',
   'search_ask',
+  'ai_studio',
 ];
 
 interface ParsedRoute {
@@ -1238,8 +1244,12 @@ function SmartYouAppShell() {
 
 export default function App() {
   return (
-    <UiPreferencesProvider>
-      <SmartYouAppShell />
-    </UiPreferencesProvider>
+    <FirebaseErrorBoundary>
+      <FirebaseProvider>
+        <UiPreferencesProvider>
+          <SmartYouAppShell />
+        </UiPreferencesProvider>
+      </FirebaseProvider>
+    </FirebaseErrorBoundary>
   );
 }

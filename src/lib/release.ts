@@ -1,7 +1,7 @@
 export const APP_RELEASE = {
-  version: '2.9.0',
-  channel: 'phase-4-full-audit-closure',
-  buildDate: '2026-12-22',
+  version: '3.0.0',
+  channel: 'ai-study-studio-and-cloud-sync',
+  buildDate: '2026-12-24',
   capabilities: [
     '9-part-verified-explanations',
     'ai-preverified-fallback-telemetry',
@@ -20,5 +20,10 @@ export const APP_RELEASE = {
     'waec-coema-essay-studio',
     '6-interactive-paper3-labs',
     'test-of-orals-wordlab',
+    'firebase-auth-and-firestore-cloud-notes',
+    'gemini-decision-2-calibrated-rubric-routing',
+    'gemini-embedding-2-multimodal-semantic-match',
+    'gemini-helium-office-pdf-document-analyst',
+    'gemini-helium-google-search-grounded-research',
   ],
 } as const;

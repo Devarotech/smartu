@@ -29,6 +29,7 @@ import { useUiPreferences } from '../lib/uiPreferences';
 import { CardListSkeleton } from './UiPrimitives';
 import { PAST_PAPER_CSV_TEMPLATE, parsePastPaperCsv } from '../engine/csvPastPapers';
 import { REFERENCE_STUDY_SITES, formatCompletenessBadge } from '../engine/masterReview';
+import { SchoolPinSlipStudio } from './SchoolPinSlipStudio';
 
 const ALL_17_SUBJECTS = [
   'Use of English',
@@ -2232,6 +2233,9 @@ export const AdminContentStudio: React.FC<AdminContentStudioProps> = ({
       )}
 
       {/* Teacher WASSCE Theory Marking Queue */}
+      {/* School Bulk Roster Import & Email-less Student PIN Slips */}
+      <SchoolPinSlipStudio defaultJoinCode={classrooms[0]?.joinCode || 'SY-2027'} />
+
       <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">

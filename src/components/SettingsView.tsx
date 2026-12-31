@@ -11,7 +11,7 @@ import {
   Sun,
   User,
 } from 'lucide-react';
-import { apiFetch } from '../lib/api';
+import { apiFetch, resolveApiUrl } from '../lib/api';
 import { APP_RELEASE } from '../lib/release';
 import { useUiPreferences, type ReadingScale } from '../lib/uiPreferences';
 
@@ -94,7 +94,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, profile, onUpd
       .catch(() => {
         // non-blocking
       });
-    fetch('/api/health')
+    fetch(resolveApiUrl('/api/health'))
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (active && typeof data?.release?.version === 'string') {

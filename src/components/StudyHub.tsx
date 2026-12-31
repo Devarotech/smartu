@@ -25,6 +25,10 @@ import {
   Trophy,
   Volume2,
   AlertTriangle,
+  Calculator,
+  Gamepad2,
+  Presentation,
+  School,
   X,
 } from 'lucide-react';
 import { apiFetch } from '../lib/api';
@@ -66,6 +70,21 @@ const WeeklyChallengeAndCutoff = React.lazy(() =>
 const CommuteAudioDrill = React.lazy(() =>
   import('./CommuteAudioDrill').then((m) => ({ default: m.CommuteAudioDrill }))
 );
+const AiStudyStudio = React.lazy(() =>
+  import('./AiStudyStudio').then((m) => ({ default: m.AiStudyStudio }))
+);
+const SmartBoardTeacher = React.lazy(() =>
+  import('./SmartBoardTeacher').then((m) => ({ default: m.SmartBoardTeacher }))
+);
+const FormulaVault = React.lazy(() =>
+  import('./FormulaVault').then((m) => ({ default: m.FormulaVault }))
+);
+const PostUtmeHub = React.lazy(() =>
+  import('./PostUtmeHub').then((m) => ({ default: m.PostUtmeHub }))
+);
+const NigerianCbtArcade = React.lazy(() =>
+  import('./NigerianCbtArcade').then((m) => ({ default: m.NigerianCbtArcade }))
+);
 
 interface StudyHubProps {
   profile: any;
@@ -79,17 +98,22 @@ interface StudyHubProps {
 
 export type HubSection =
   | 'papers'
+  | 'post_utme'
   | 'essays'
   | 'labs'
   | 'passages'
   | 'weekly'
   | 'audio_drill'
+  | 'arcade'
   | 'syllabus'
+  | 'smartboard'
+  | 'formulas'
   | 'duels'
   | 'wordlab'
   | 'novels'
   | 'brochure'
-  | 'search_ask';
+  | 'search_ask'
+  | 'ai_studio';
 
 interface GuidedSolution {
   verdictOnStudentAttempt: string;
@@ -572,6 +596,12 @@ export const StudyHub: React.FC<StudyHubProps> = ({
           icon: <Calendar className="h-4 w-4" />,
         },
         {
+          id: 'post_utme',
+          label: 'Post-UTME & NECO',
+          subtitle: '12 uni calculators, drills & dates',
+          icon: <School className="h-4 w-4" />,
+        },
+        {
           id: 'essays',
           label: 'WAEC Essay Studio',
           subtitle: '50-mark COEMA grading & fixes',
@@ -594,8 +624,20 @@ export const StudyHub: React.FC<StudyHubProps> = ({
     {
       id: 'revision',
       title: 'Guided Revision & English',
-      shortTitle: 'Notes & English',
+      shortTitle: 'Notes & AI Board',
       items: [
+        {
+          id: 'smartboard',
+          label: 'SmartBoard AI',
+          subtitle: 'Chalkboard classes + oral /10 grader',
+          icon: <Presentation className="h-4 w-4" />,
+        },
+        {
+          id: 'formulas',
+          label: 'Formula Vault',
+          subtitle: 'Symbol meanings & infinite examples',
+          icon: <Calculator className="h-4 w-4" />,
+        },
         {
           id: 'syllabus',
           label: 'Syllabus & Notes',
@@ -620,13 +662,25 @@ export const StudyHub: React.FC<StudyHubProps> = ({
           subtitle: 'Verified bank + 9-part tutor',
           icon: <HelpCircle className="h-4 w-4" />,
         },
+        {
+          id: 'ai_studio',
+          label: 'AI Docs & Cloud',
+          subtitle: 'PDF/Office, embeddings, rubric & research',
+          icon: <Sparkles className="h-4 w-4" />,
+        },
       ],
     },
     {
       id: 'sprints',
-      title: 'Sprints, Audio & Admissions',
-      shortTitle: 'Mocks & Cutoff',
+      title: 'Sprints, Games & Admissions',
+      shortTitle: 'Mocks & Games',
       items: [
+        {
+          id: 'arcade',
+          label: 'Nigerian CBT Arcade',
+          subtitle: 'Danfo Dash, Penalty Shootout & Ijapa',
+          icon: <Gamepad2 className="h-4 w-4" />,
+        },
         {
           id: 'weekly',
           label: 'Weekly Mock & Cutoff',
@@ -865,6 +919,44 @@ export const StudyHub: React.FC<StudyHubProps> = ({
           {section === 'audio_drill' && (
             <React.Suspense fallback={<CardListSkeleton rows={3} />}>
               <CommuteAudioDrill />
+            </React.Suspense>
+          )}
+
+          {/* ===================== 0H. AI DOCS, SEMANTIC MATCH, DECISIONS & CLOUD STUDIO ===================== */}
+          {section === 'ai_studio' && (
+            <React.Suspense fallback={<CardListSkeleton rows={3} />}>
+              <AiStudyStudio
+                profile={profile}
+                onPracticeSkill={onPracticeSkill}
+              />
+            </React.Suspense>
+          )}
+
+          {/* ===================== 0I. SMARTBOARD CHALKBOARD AI TEACHER & ORAL PARTNER ===================== */}
+          {section === 'smartboard' && (
+            <React.Suspense fallback={<CardListSkeleton rows={3} />}>
+              <SmartBoardTeacher />
+            </React.Suspense>
+          )}
+
+          {/* ===================== 0J. INTERACTIVE FORMULA VAULT ===================== */}
+          {section === 'formulas' && (
+            <React.Suspense fallback={<CardListSkeleton rows={3} />}>
+              <FormulaVault />
+            </React.Suspense>
+          )}
+
+          {/* ===================== 0K. POST-UTME & NECO UNIVERSITY SCREENING HUB ===================== */}
+          {section === 'post_utme' && (
+            <React.Suspense fallback={<CardListSkeleton rows={3} />}>
+              <PostUtmeHub />
+            </React.Suspense>
+          )}
+
+          {/* ===================== 0L. NIGERIAN CBT ARCADE (DANFO DASH & PENALTY SHOOTOUT) ===================== */}
+          {section === 'arcade' && (
+            <React.Suspense fallback={<CardListSkeleton rows={3} />}>
+              <NigerianCbtArcade verifiedQuestions={verifiedQuestions} />
             </React.Suspense>
           )}
 

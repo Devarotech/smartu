@@ -1,0 +1,231 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default-deny catch-all MUST be first
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ==================== PRIMITIVE HELPERS ====================
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isEmailVerified() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isEmailVerified() && (
+        request.auth.token.email == 'omokunmi2017@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function parentUserExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    // ==================== VALIDATION BLUEPRINTS ====================
+
+    function isValidUserCloudProfile(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'displayName', 'email', 'preferredExam', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'displayName', 'email', 'preferredExam', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 100
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 180
+        && data.preferredExam is string
+        && data.preferredExam in ['UTME', 'WASSCE', 'BOTH']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCloudStudyNote(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'title', 'subject', 'kind', 'summary', 'keyPoints', 'sourceLabel', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'subject', 'kind', 'summary', 'keyPoints', 'sourceLabel', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 160
+        && data.subject is string
+        && data.subject.size() >= 1
+        && data.subject.size() <= 64
+        && data.kind is string
+        && data.kind in ['doc_analysis', 'research_brief', 'study_note']
+        && data.summary is string
+        && data.summary.size() >= 1
+        && data.summary.size() <= 4000
+        && data.keyPoints is list
+        && data.keyPoints.size() <= 12
+        && (data.keyPoints.size() == 0 || (data.keyPoints[0] is string && data.keyPoints[0].size() <= 300))
+        && data.sourceLabel is string
+        && data.sourceLabel.size() >= 1
+        && data.sourceLabel.size() <= 160
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDecisionCheckLog(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'mode', 'subject', 'promptExcerpt', 'verdictLabel', 'confidence', 'score', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'mode', 'subject', 'promptExcerpt', 'verdictLabel', 'confidence', 'score', 'createdAt'
+        ])
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.mode is string
+        && data.mode in ['rubric_score', 'subject_route', 'readiness_gate']
+        && data.subject is string
+        && data.subject.size() >= 1
+        && data.subject.size() <= 64
+        && data.promptExcerpt is string
+        && data.promptExcerpt.size() >= 1
+        && data.promptExcerpt.size() <= 300
+        && data.verdictLabel is string
+        && data.verdictLabel.size() >= 1
+        && data.verdictLabel.size() <= 160
+        && data.confidence is number
+        && data.confidence >= 0
+        && data.confidence <= 1
+        && data.score is number
+        && data.score >= 0
+        && data.score <= 1
+        && data.createdAt is timestamp;
+    }
+
+    // ==================== COLLECTION RULES ====================
+
+    // Admin roster (read-only by self; never writable from client SDK)
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && isEmailVerified() && request.auth.uid == adminId;
+      allow list, create, update, delete: if false;
+    }
+
+    // Private owner-only user cloud profiles (PII isolated)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isVerifiedOwner(userId) || isAdmin());
+      allow list: if false;
+
+      allow create: if isValidId(userId)
+        && isVerifiedOwner(userId)
+        && isValidUserCloudProfile(incoming(), userId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().email == request.auth.token.email
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId)
+        && isValidUserCloudProfile(incoming(), userId)
+        && (
+          (
+            isVerifiedOwner(userId)
+            && incoming().ownerId == existing().ownerId
+            && incoming().email == existing().email
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'preferredExam', 'updatedAt'])
+          ) ||
+          isAdmin()
+        );
+
+      allow delete: if isValidId(userId) && (isVerifiedOwner(userId) || isAdmin());
+
+      // Subcollection 1: Saved document analyses, grounded research briefs & revision notes
+      match /studyNotes/{noteId} {
+        allow get: if isValidId(userId) && isValidId(noteId)
+          && (isVerifiedOwner(userId) || isAdmin())
+          && existing().ownerId == userId;
+
+        allow list: if isValidId(userId)
+          && (isVerifiedOwner(userId) || isAdmin())
+          && resource.data.ownerId == userId;
+
+        allow create: if isValidId(userId) && isValidId(noteId)
+          && isVerifiedOwner(userId)
+          && isValidCloudStudyNote(incoming(), userId)
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+
+        allow update: if isValidId(userId) && isValidId(noteId)
+          && isValidCloudStudyNote(incoming(), userId)
+          && (
+            (
+              isVerifiedOwner(userId)
+              && incoming().ownerId == existing().ownerId
+              && incoming().createdAt == existing().createdAt
+              && incoming().updatedAt == request.time
+              && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subject', 'summary', 'keyPoints', 'updatedAt'])
+              && parentUserExists(userId)
+            ) ||
+            isAdmin()
+          );
+
+        allow delete: if isValidId(userId) && isValidId(noteId)
+          && (isVerifiedOwner(userId) || isAdmin())
+          && existing().ownerId == userId;
+      }
+
+      // Subcollection 2: Saved calibrated Decisions API logs (immutable once created)
+      match /decisionLogs/{logId} {
+        allow get: if isValidId(userId) && isValidId(logId)
+          && (isVerifiedOwner(userId) || isAdmin())
+          && existing().ownerId == userId;
+
+        allow list: if isValidId(userId)
+          && (isVerifiedOwner(userId) || isAdmin())
+          && resource.data.ownerId == userId;
+
+        allow create: if isValidId(userId) && isValidId(logId)
+          && isVerifiedOwner(userId)
+          && isValidDecisionCheckLog(incoming(), userId)
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && parentUserExists(userId);
+
+        allow update: if false;
+
+        allow delete: if isValidId(userId) && isValidId(logId)
+          && (isVerifiedOwner(userId) || isAdmin())
+          && existing().ownerId == userId;
+      }
+    }
+  }
+}

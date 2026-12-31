@@ -101,6 +101,7 @@ import {
 } from './src/engine/csvPastPapers.ts';
 import { generateWeeklyStudyTimetable } from './src/engine/timetable.ts';
 import { PILOT_STUDY_DATA, SEED_SKILLS, UNCOVERED_SUBJECTS } from './src/data/seedAll.ts';
+import { SYLLABUS_STUDY_NOTES } from './src/data/studyHubData.ts';
 import { APP_RELEASE } from './src/lib/release.ts';
 import {
   answerExplanationFollowUp,
@@ -117,6 +118,16 @@ import {
   solveStudentQuestion,
   type AllowedQuestionImageMime,
 } from './src/lib/gemini.ts';
+import {
+  analyzeStudyDocument,
+  runGroundedSyllabusResearch,
+  runSmartDecision,
+  semanticSearchCorpus,
+  type AllowedDocumentMime,
+  type AllowedEmbedMediaMime,
+  type SemanticCorpusItem,
+  type SmartDecisionMode,
+} from './src/lib/geminiAdvanced.ts';
 import type {
   AttemptMode,
   AttemptOutcome,
@@ -137,7 +148,7 @@ const app = express();
 app.set('trust proxy', 1);
 app.use(securityHeaders);
 app.use(compression());
-app.use(express.json({ limit: '8mb' }));
+app.use(express.json({ limit: '20mb' }));
 
 // Parse explicit cross-origin frontend allowlist (e.g. Vercel deployment URL)
 function parseAllowedFrontendOrigins(): Set<string> {
@@ -5060,6 +5071,216 @@ app.post('/api/ai/followup', requireAuth, aiRateLimiter, async (req: AuthRequest
       'Tutor follow-up is briefly busy. Please tap Retry.'
     );
     res.status(friendly.status).json({ error: friendly.message });
+  }
+});
+
+// ==================== ADVANCED AI STUDIO ENDPOINTS (DECISIONS, EMBEDDINGS, DOCS, RESEARCH) ====================
+
+const SEMANTIC_SYLLABUS_CORPUS: SemanticCorpusItem[] = SEED_SKILLS.map((sk) => {
+  const note = SYLLABUS_STUDY_NOTES[sk.id];
+  return {
+    id: `skill:${sk.id}`,
+    kind: note ? 'note' : 'skill',
+    skillId: sk.id,
+    subject: sk.subject,
+    title: `${sk.subject}: ${sk.name}`,
+    snippet: note
+      ? `${note.coreRule} Formula/Pattern: ${note.formulaOrPattern}`
+      : `${sk.topic} — ${sk.description || sk.name}`,
+    embedText: [
+      `Subject: ${sk.subject}`,
+      `Topic: ${sk.topic}`,
+      `Skill: ${sk.name}`,
+      sk.syllabusRef ? `Syllabus Ref: ${sk.syllabusRef}` : '',
+      sk.description ? `Description: ${sk.description}` : '',
+      note ? `Rule: ${note.coreRule}` : '',
+      note ? `Formula: ${note.formulaOrPattern}` : '',
+      note?.commonTraps?.length ? `Traps: ${note.commonTraps.join(' ')}` : '',
+      note ? `Example: ${note.workedExample}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n'),
+  };
+});
+
+// 1. Sort, Score & Decide (gemini-decision-2 via Decisions API, zero output tokens, no heuristic fallbacks)
+app.post('/api/ai/decide', requireAuth, aiRateLimiter, async (req: AuthRequest, res) => {
+  try {
+    const rawMode = String(req.body?.mode || 'rubric_score').trim();
+    const mode: SmartDecisionMode =
+      rawMode === 'subject_route' || rawMode === 'readiness_gate' ? rawMode : 'rubric_score';
+    const text = String(req.body?.text || '').trim();
+    const contextPrompt =
+      typeof req.body?.contextPrompt === 'string' ? req.body.contextPrompt.trim().slice(0, 1000) : '';
+    const subjectHint =
+      typeof req.body?.subjectHint === 'string' ? req.body.subjectHint.trim().slice(0, 80) : '';
+
+    if (text.length < 12) {
+      return res
+        .status(400)
+        .json({ error: 'Enter at least 12 characters of text, working, or an exam question to evaluate.' });
+    }
+    if (text.length > 6000) {
+      return res.status(400).json({ error: 'Keep the evaluated submission under 6,000 characters.' });
+    }
+
+    const decision = await runSmartDecision({
+      mode,
+      text,
+      contextPrompt: contextPrompt || undefined,
+      subjectHint: subjectHint || undefined,
+    });
+    return res.json(decision);
+  } catch (error: any) {
+    console.error('Decisions API error:', error?.message || error);
+    const status = Number(error?.status || error?.code || 0);
+    const httpStatus = status >= 400 && status < 600 ? status : 502;
+    return res.status(httpStatus).json({
+      error:
+        error?.message && String(error.message).length < 240
+          ? String(error.message)
+          : 'Calibrated decision check failed upstream. Please verify your API configuration and retry.',
+    });
+  }
+});
+
+// 2. Smart Search & Match (gemini-embedding-2 multimodal embeddings + cosine similarity)
+app.post('/api/ai/semantic-search', requireAuth, aiRateLimiter, async (req: AuthRequest, res) => {
+  try {
+    const queryText = typeof req.body?.queryText === 'string' ? req.body.queryText.trim().slice(0, 1200) : '';
+    const mediaBase64 = typeof req.body?.mediaBase64 === 'string' ? req.body.mediaBase64.trim() : '';
+    const mediaMimeType =
+      typeof req.body?.mediaMimeType === 'string' ? req.body.mediaMimeType.trim().toLowerCase() : '';
+    const subjectFilter =
+      typeof req.body?.subject === 'string' ? req.body.subject.trim() : 'All';
+
+    const ALLOWED_EMBED_MIMES = new Set<string>([
+      'image/jpeg',
+      'image/png',
+      'image/webp',
+      'audio/mpeg',
+      'audio/wav',
+      'audio/webm',
+      'audio/ogg',
+      'audio/mp4',
+    ]);
+
+    const hasMedia = mediaBase64.length > 0;
+    if (hasMedia) {
+      if (!ALLOWED_EMBED_MIMES.has(mediaMimeType)) {
+        return res.status(400).json({
+          error: 'Unsupported media format. Upload JPEG/PNG/WebP images or MP3/WAV/WebM/OGG/MP4 audio.',
+        });
+      }
+      if (mediaBase64.length > 7_500_000) {
+        return res.status(400).json({ error: 'Attached file is too large (max ~5 MB).' });
+      }
+    }
+
+    if (!queryText && !hasMedia) {
+      return res.status(400).json({
+        error: 'Enter a concept/question or attach an image or audio clip to match.',
+      });
+    }
+
+    const filteredCorpus =
+      subjectFilter && subjectFilter !== 'All'
+        ? SEMANTIC_SYLLABUS_CORPUS.filter((item) => item.subject === subjectFilter)
+        : SEMANTIC_SYLLABUS_CORPUS;
+
+    const result = await semanticSearchCorpus({
+      queryText: queryText || undefined,
+      mediaBase64: hasMedia ? mediaBase64 : undefined,
+      mediaMimeType: hasMedia ? (mediaMimeType as AllowedEmbedMediaMime) : undefined,
+      corpus: filteredCorpus.length > 0 ? filteredCorpus : SEMANTIC_SYLLABUS_CORPUS,
+      topK: 8,
+    });
+
+    return res.json(result);
+  } catch (error: any) {
+    console.error('Semantic embedding search error:', error?.message || error);
+    const friendly = formatFriendlyGeminiError(
+      error,
+      'Smart semantic search is temporarily unavailable. Please retry.'
+    );
+    return res.status(friendly.status).json({ error: friendly.message });
+  }
+});
+
+// 3. Analyze Docs & Files (gemini-helium: PDF, Word .docx, Excel .xlsx, PowerPoint .pptx)
+app.post('/api/ai/analyze-doc', requireAuth, aiRateLimiter, async (req: AuthRequest, res) => {
+  try {
+    const fileName = String(req.body?.fileName || 'study-document').trim().slice(0, 140);
+    const mimeType = String(req.body?.mimeType || '').trim().toLowerCase();
+    const fileBase64 = typeof req.body?.fileBase64 === 'string' ? req.body.fileBase64.trim() : '';
+    const question =
+      typeof req.body?.question === 'string' ? req.body.question.trim().slice(0, 800) : '';
+    const subjectHint =
+      typeof req.body?.subjectHint === 'string' ? req.body.subjectHint.trim().slice(0, 80) : '';
+
+    const ALLOWED_DOC_MIMES = new Set<string>([
+      'application/pdf',
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    ]);
+
+    if (!ALLOWED_DOC_MIMES.has(mimeType)) {
+      return res.status(400).json({
+        error: 'Unsupported file type. Upload a PDF (.pdf), Word (.docx), Excel (.xlsx), or PowerPoint (.pptx) file.',
+      });
+    }
+    if (!fileBase64 || fileBase64.length < 32) {
+      return res.status(400).json({ error: 'Uploaded file appears empty.' });
+    }
+    if (fileBase64.length > 16_000_000) {
+      return res.status(400).json({ error: 'Document is too large (max ~11 MB).' });
+    }
+
+    const analysis = await analyzeStudyDocument({
+      fileName,
+      mimeType: mimeType as AllowedDocumentMime,
+      fileBase64,
+      question,
+      subjectHint: subjectHint || undefined,
+    });
+    return res.json(analysis);
+  } catch (error: any) {
+    console.error('Document analysis error:', error?.message || error);
+    const friendly = formatFriendlyGeminiError(
+      error,
+      'Could not analyze this document right now. Please verify the file and tap Retry.'
+    );
+    return res.status(friendly.status).json({ error: friendly.message });
+  }
+});
+
+// 4. Grounded Web Research (gemini-helium + Google Search citations, free-tier eligible)
+app.post('/api/ai/research-grounded', requireAuth, aiRateLimiter, async (req: AuthRequest, res) => {
+  try {
+    const topic = String(req.body?.topic || '').trim();
+    const examFocus =
+      typeof req.body?.examFocus === 'string' ? req.body.examFocus.trim().slice(0, 80) : '';
+
+    if (topic.length < 8) {
+      return res.status(400).json({ error: 'Enter a clear research topic (at least 8 characters).' });
+    }
+    if (topic.length > 600) {
+      return res.status(400).json({ error: 'Keep your research topic under 600 characters.' });
+    }
+
+    const research = await runGroundedSyllabusResearch({
+      topic,
+      examFocus: examFocus || undefined,
+    });
+    return res.json(research);
+  } catch (error: any) {
+    console.error('Grounded research error:', error?.message || error);
+    const friendly = formatFriendlyGeminiError(
+      error,
+      'Grounded web research is temporarily busy. Please tap Retry.'
+    );
+    return res.status(friendly.status).json({ error: friendly.message });
   }
 });
 
